@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test } from "vitest";
 import { MINIMUM_DAYS_FOR_FINDINGS, onboardingMessage } from "../features/analytics/components/analytics-evidence";
 
 test("onboarding at 14 recorded days keeps building message", () => {
