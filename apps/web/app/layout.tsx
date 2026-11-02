@@ -1,4 +1,3 @@
-import Script from "next/script";
 import type { Metadata } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
@@ -27,9 +26,11 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <body suppressHydrationWarning className={`${geistSans.variable} ${geistMono.variable}`}>
-        <Script
+        {/* Plain SSR script (not next/script): executed at HTML parse time,
+            before first paint, and only ever hydrated — React 19 never
+            client-mounts it, so no "script tag" warning on remounts. */}
+        <script
           id="theme-initializer"
-          strategy="beforeInteractive"
           dangerouslySetInnerHTML={{
             __html: `
               try {
