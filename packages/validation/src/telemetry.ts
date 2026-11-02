@@ -69,5 +69,16 @@ export const telemetryBatchSchema = z.object({
   events: z.array(telemetryEventSchema).min(1).max(500),
 });
 
+/**
+ * Shell-only batch validation for per-event ingestion accounting:
+ * the batch envelope is validated once; each event is then validated
+ * individually (safeParse) so structurally invalid events are *counted*
+ * as rejections in the ingestion summary instead of failing the whole
+ * batch. Same envelope and array bounds as telemetryBatchSchema.
+ */
+export const telemetryBatchShellSchema = telemetryBatchSchema.extend({
+  events: z.array(z.unknown()).min(1).max(500),
+});
+
 export type TelemetryBatchInput = z.infer<typeof telemetryBatchSchema>;
 export type TelemetryEventInput = z.infer<typeof telemetryEventSchema>;

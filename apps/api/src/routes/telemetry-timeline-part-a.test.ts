@@ -499,4 +499,154 @@ describe("Timeline Part A: Telemetry Ingestion, Revisions & Concurrent Duplicate
     expect(upsertedDayStates).toContain("2026-09-23");
     expect(upsertedDayStates).toContain("2026-09-24");
   });
+
+  it("Scenario 10: Ingestion summary counts are real — per-event validation rejection increases rejected, not accepted", async () => {
+    const upsertedDayStates: any[] = [];
+    const mockDb: any = {
+      userPreference: {
+        findUnique: vi.fn().mockResolvedValue({ timezone: "UTC" }),
+      },
+      normalizedActivity: {
+        findMany: vi.fn().mockResolvedValue([]),
+        createManyAndReturn: vi.fn().mockImplementation(({ data }) =>
+          Promise.resolve(
+            data.map((item: any, idx: number) => ({
+              id: `act_${idx}`,
+              externalId: item.externalId,
+              timestamp: item.timestamp,
+              duration: item.duration,
+            }))
+          )
+        ),
+      },
+      timelineDayState: {
+        upsert: vi.fn().mockImplementation(({ where }) => {
+          const state = {
+            userId: DEV_USER,
+            localDate: where.userId_localDate.localDate,
+            currentObservationRevision: 1,
+            currentRuleRevision: 0,
+            status: "STALE",
+          };
+          upsertedDayStates.push(state);
+          return Promise.resolve(state);
+        }),
+      },
+      timelineWork: {
+        upsert: vi.fn().mockImplementation(({ create }) => {
+          return Promise.resolve({ id: "work_001", ...create });
+        }),
+      },
+      outboxEvent: {
+        create: vi.fn().mockResolvedValue({ id: "outbox_001" }),
+      },
+      $transaction: vi.fn().mockImplementation(async (callback: any) => callback(mockDb)),
+    };
+
+    setTestDb(mockDb);
+
+    // Two valid desktop events + one structurally invalid event (timestamp missing).
+    const res = await request(createApp())
+      .post("/api/telemetry/batch")
+      .set("x-user-id", DEV_USER)
+      .send({
+        installationId: "inst_001",
+        source: "desktop",
+        sentAt: "2026-09-23T10:01:00.000Z",
+        events: [
+          {
+            eventId: "valid_001",
+            installationId: "inst_001",
+            source: "desktop",
+            eventType: "active_window",
+            timestamp: "2026-09-23T10:00:00.000Z",
+            durationMs: 60000,
+            data: { application: "Code", windowTitle: "valid.ts" },
+          },
+          {
+            eventId: "valid_002",
+            installationId: "inst_001",
+            source: "desktop",
+            eventType: "active_window",
+            timestamp: "2026-09-23T10:00:30.000Z",
+            durationMs: 30000,
+            data: { application: "Code", windowTitle: "valid2.ts" },
+          },
+          {
+            eventId: "bad_001",
+            installationId: "inst_001",
+            source: "desktop",
+            eventType: "active_window",
+            durationMs: 1000,
+            data: {},
+          },
+        ],
+      });
+
+    expect(res.status).toBe(200);
+    // Exactly the two valid events persisted, not the invalid one.
+    expect(res.body.accepted).toBe(2);
+    expect(res.body.duplicates).toBe(0);
+    // The invalid event must be reflected as a real rejection, not a hardcoded 0.
+    expect(res.body.rejected).toBe(1);
+  });
+
+  it("Scenario 11: Ingestion logs no raw event payloads (count-only capture)", async () => {
+    const mockDb: any = {
+      userPreference: {
+        findUnique: vi.fn().mockResolvedValue({ timezone: "UTC" }),
+      },
+      normalizedActivity: {
+        findMany: vi.fn().mockResolvedValue([]),
+        createManyAndReturn: vi.fn().mockResolvedValue([]),
+      },
+      timelineDayState: {
+        upsert: vi.fn().mockResolvedValue({ currentObservationRevision: 1 }),
+      },
+      timelineWork: {
+        upsert: vi.fn().mockResolvedValue({ id: "work_001" }),
+      },
+      outboxEvent: {
+        create: vi.fn().mockResolvedValue({ id: "outbox_001" }),
+      },
+      $transaction: vi.fn().mockImplementation(async (callback: any) => callback(mockDb)),
+    };
+
+    setTestDb(mockDb);
+
+    const logSpy = vi.spyOn(console, "log");
+
+    const rawWindowTitle = "sensitive-browsing-window-title.example.com";
+    const rawEventId = "browser-sensitive-event-id-0001";
+    await request(createApp())
+      .post("/api/telemetry/batch")
+      .set("x-user-id", DEV_USER)
+      .send({
+        installationId: "inst_001",
+        source: "browser",
+        sentAt: "2026-09-23T10:01:00.000Z",
+        events: [
+          {
+            eventId: rawEventId,
+            installationId: "inst_001",
+            source: "browser",
+            eventType: "active_tab",
+            timestamp: "2026-09-23T10:00:00.000Z",
+            durationMs: 60000,
+            data: { domain: "example.com", sanitizedUrl: "https://example.com", pageTitle: rawWindowTitle },
+          },
+        ],
+      });
+
+    // No per-event detail log carrying identifiers or payload fields may surface.
+    const printed = logSpy.mock.calls.map((c) => c.join(" "));
+    for (const line of printed) {
+      expect(line).not.toContain("[TELEMETRY RECEIVED]");
+      expect(line).not.toContain(rawEventId);
+      expect(line).not.toContain(rawWindowTitle);
+      expect(line).not.toContain("example.com");
+    }
+
+    logSpy.mockRestore();
+  });
 });

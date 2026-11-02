@@ -1,6 +1,10 @@
 import { Router, type RequestHandler } from "express";
 import { requireAuth, userIdFrom } from "../middleware/auth";
-import { telemetryBatchSchema } from "@repo/validation";
+import {
+  telemetryBatchShellSchema,
+  telemetryEventSchema,
+  type TelemetryBatchInput,
+} from "@repo/validation";
 import { getDatesIntersectingInterval } from "@repo/types";
 import { getDb } from "../lib/prisma";
 import { getDuckDB, invalidateDuckDBSynchronization } from "../services/data/duckdb";
@@ -13,7 +17,28 @@ export const telemetryRouter: Router = Router();
 export const handleTelemetryBatch: RequestHandler = async (request, response, next) => {
   try {
     const userId = userIdFrom(request);
-    const batch = telemetryBatchSchema.parse(request.body);
+    // Envelope-level fields are validated up front; individual events are
+    // validated per event below so that a structurally invalid event is
+    // *counted* as a real rejection in the summary instead of rejecting
+    // the whole batch. Whole-batch failures (bad envelope) and DB-side
+    // transaction failures surface as HTTP errors via `next`, and auth
+    // failures are handled by `requireAuth` — they are not event-level
+    // rejections and must not be silently drained into the summary.
+    const shell = telemetryBatchShellSchema.parse(request.body);
+
+    type BatchEvent = TelemetryBatchInput["events"][number];
+    const validEvents: BatchEvent[] = [];
+    let rejectedCount = 0;
+    for (const rawEvent of shell.events) {
+      const parsed = telemetryEventSchema.safeParse(rawEvent);
+      if (parsed.success) {
+        validEvents.push(parsed.data as BatchEvent);
+      } else {
+        rejectedCount++;
+      }
+    }
+
+    const batch = { ...shell, events: validEvents } as TelemetryBatchInput;
 
     // 1. First consolidate/deduplicate incoming events in batch by eventId (keep event with highest duration)
     const dedupedBatchMap = new Map<string, (typeof batch.events)[number]>();
@@ -264,13 +289,10 @@ export const handleTelemetryBatch: RequestHandler = async (request, response, ne
       }
     });
 
-    if (batch.source === "browser") {
-      for (const ev of batch.events) {
-        const domain = (ev.data as Record<string, unknown>)?.domain ?? "unknown";
-        console.log(
-          `[TELEMETRY RECEIVED] source: ${ev.source} | installationId: ${batch.installationId} | eventId: ${ev.eventId} | eventType: ${ev.eventType} | domain: ${domain} | timestamp: ${ev.timestamp}`
-        );
-      }
+    // Privacy: ingestion MUST NOT log event payloads, event ids, domains or
+    // window titles (spec P1-7). Count-only capture at debug level.
+    if (process.env.NODE_ENV !== "production") {
+      console.log(`[telemetry] received ${shell.events.length} events`);
     }
 
     // Step 2: Project successfully persisted state to DuckDB analytical datastore.
@@ -323,7 +345,9 @@ export const handleTelemetryBatch: RequestHandler = async (request, response, ne
     response.json({
       accepted: actuallyInsertedCount + updateEvents.length,
       duplicates: totalDuplicates,
-      rejected: 0,
+      // Real count of events rejected by per-event validation (never a
+      // hardcoded number — spec §7, no proof-coercion).
+      rejected: rejectedCount,
     });
   } catch (error) {
     next(error);
