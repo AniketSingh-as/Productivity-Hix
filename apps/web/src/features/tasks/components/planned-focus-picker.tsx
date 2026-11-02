@@ -39,13 +39,31 @@ export function PlannedFocusPicker({
   className = "",
 }: PlannedFocusPickerProps) {
   const [isOpen, setIsOpen] = useState(false);
+  const [unit, setUnit] = useState<"min" | "hr">("min");
   const [customInput, setCustomInput] = useState<string>(String(value || 30));
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Keep custom input string synchronized when value prop changes from outside
+  const minutesToUnitText = (mins: number, targetUnit: "min" | "hr"): string => {
+    if (targetUnit === "min") return String(mins);
+    const hours = Math.round((mins / 60) * 100) / 100;
+    return String(hours);
+  };
+
+  const unitTextToMinutes = (raw: string, sourceUnit: "min" | "hr"): number => {
+    const parsed = parseFloat(raw);
+    if (isNaN(parsed) || parsed <= 0) return 0;
+    const minutes = sourceUnit === "min" ? parsed : parsed * 60;
+    return Math.round(minutes);
+  };
+
+  // Resync the text field when value changes from outside (presets, parents),
+  // but never while the user is typing — rewriting the field mid-keystroke
+  // snaps the caret to the end and mangles multi-digit entry.
   useEffect(() => {
-    setCustomInput(String(value || 30));
+    if (document.activeElement === inputRef.current) return;
+    setCustomInput(minutesToUnitText(value || 30, unit));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
 
   // Click-outside and Escape key dismissal
@@ -71,25 +89,30 @@ export function PlannedFocusPicker({
       document.removeEventListener("mousedown", handleClickOutside);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isOpen, customInput]);
+  }, [isOpen, customInput, unit]);
 
   const commitCustomInput = () => {
-    const parsed = parseInt(customInput, 10);
-    if (!isNaN(parsed) && parsed > 0) {
-      onChange(parsed);
-    } else {
-      setCustomInput(String(value || 30));
+    const minutes = unitTextToMinutes(customInput, unit);
+    if (minutes > 0) {
+      onChange(minutes);
     }
+    setCustomInput(minutesToUnitText(value || 30, unit));
+  };
+
+  const handleToggleUnit = () => {
+    const nextUnit = unit === "min" ? "hr" : "min";
+    setUnit(nextUnit);
+    const currentMinutes = unitTextToMinutes(customInput, unit);
+    setCustomInput(minutesToUnitText(currentMinutes > 0 ? currentMinutes : value || 30, nextUnit));
   };
 
   const handleSelectPreset = (presetValue: number) => {
     onChange(presetValue);
-    setCustomInput(String(presetValue));
+    setCustomInput(minutesToUnitText(presetValue, unit));
     setIsOpen(false);
   };
 
-  const handleCustomSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleCustomSubmit = () => {
     commitCustomInput();
     setIsOpen(false);
   };
@@ -155,9 +178,9 @@ export function PlannedFocusPicker({
             })}
           </div>
 
-          {/* Custom Minute Input */}
-          <form
-            onSubmit={handleCustomSubmit}
+          {/* Custom Input — a <div>, never a <form>: this picker renders
+              inside task-creation forms and nested forms break hydration. */}
+          <div
             className="pt-2 border-t border-border-subtle/60 flex items-center gap-2"
           >
             <span className="text-xs text-text-muted font-medium shrink-0">Custom</span>
@@ -165,37 +188,46 @@ export function PlannedFocusPicker({
               <input
                 ref={inputRef}
                 type="text"
-                inputMode="numeric"
-                pattern="[0-9]*"
+                inputMode="decimal"
                 value={customInput}
                 onChange={(e) => {
-                  const cleaned = e.target.value.replace(/[^0-9]/g, "");
+                  const cleaned = e.target.value
+                    .replace(/[^0-9.]/g, "")
+                    .replace(/(\..*)\./g, "$1");
                   setCustomInput(cleaned);
-                  if (cleaned) {
-                    const parsed = parseInt(cleaned, 10);
-                    if (parsed > 0) onChange(parsed);
+                  if (cleaned && cleaned !== ".") {
+                    const minutes = unitTextToMinutes(cleaned, unit);
+                    if (minutes > 0) onChange(minutes);
                   }
                 }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
-                    commitCustomInput();
-                    setIsOpen(false);
+                    handleCustomSubmit();
                   }
                 }}
-                placeholder="120"
+                placeholder={unit === "min" ? "120" : "1.5"}
                 className="w-full bg-transparent text-xs text-text-primary font-mono outline-none text-right pr-1"
-                title="Enter custom duration in minutes"
+                title={unit === "min" ? "Enter custom duration in minutes" : "Enter custom duration in hours"}
               />
-              <span className="text-[10px] text-text-muted font-mono shrink-0">min</span>
+              <button
+                type="button"
+                onClick={handleToggleUnit}
+                className="text-[10px] text-text-muted font-mono shrink-0 cursor-pointer hover:text-text-primary transition-colors"
+                title="Toggle between minutes and hours"
+                aria-label={`Duration unit: ${unit}. Click to switch to ${unit === "min" ? "hours" : "minutes"}`}
+              >
+                {unit}
+              </button>
             </div>
             <button
-              type="submit"
+              type="button"
+              onClick={handleCustomSubmit}
               className="px-2 py-1 rounded bg-bg-secondary hover:bg-bg-secondary/80 text-text-primary border border-border-subtle text-[11px] font-medium transition-colors cursor-pointer shrink-0"
             >
               Set
             </button>
-          </form>
+          </div>
 
           {!isPresetSelected && value > 0 && (
             <div className="mt-1.5 text-[10px] text-text-muted font-mono text-center">

@@ -5,9 +5,9 @@ import { format } from "date-fns";
 import { History } from "lucide-react";
 import {
   useAmendCheckInMutation,
-  useCheckInAmendments,
   useCreateCheckInMutation,
-} from "@features/sessions";
+} from "@features/sessions/api/mutations";
+import { useCheckInAmendments } from "@features/sessions/api/queries";
 
 const ASSESSMENTS = [
   { id: "deep_focus", label: "Deep Flow" },

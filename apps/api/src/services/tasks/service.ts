@@ -47,9 +47,12 @@ export function serializeTask(task: TaskWithSessionRows): Task {
   const actualDurationSeconds = sessions.reduce((sum, s) => sum + (s.durationSeconds ?? 0), 0);
   const hasActiveSession = sessions.some((s) => !s.endedAt);
 
-  const resolvedProductiveDate =
-    task.productiveDate ??
-    (task.dueAt ? resolveProductiveDay(task.dueAt) : resolveProductiveDay(task.createdAt));
+  // Preserve the authoritative schedule as-is (null = genuinely unscheduled
+  // Backlog). Fabricating a productiveDate from createdAt/dueAt here would
+  // violate Zero Fake Data and collapse the Upcoming/Backlog partition: every
+  // dateless task would masquerade as scheduled on its creation day and leak
+  // into Overdue/History instead of the unscheduled pile.
+  const resolvedProductiveDate = task.productiveDate ?? null;
 
   return {
     id: task.id,
@@ -383,6 +386,9 @@ export async function createTask(
   if (!productiveDate) {
     productiveDate = dueDateStr ?? resolveProductiveDay(new Date());
   }
+  if (dueDateStr && productiveDate && productiveDate > dueDateStr) {
+    productiveDate = dueDateStr;
+  }
 
   const created = await getDb().task.create({
     data: {
@@ -433,13 +439,30 @@ export async function updateTask(
   // unrecoverable. Every genuine productiveDate change appends one row to the
   // append-only task_schedule_history audit table (best-effort: an audit
   // failure must never break the user's update).
-  const previous =
-    input.productiveDate !== undefined
-      ? await db.task.findFirst({
-          where: { id, userId },
-          select: { productiveDate: true },
-        })
-      : null;
+  const needsPrevious =
+    input.productiveDate !== undefined || input.dueAt !== undefined;
+  const previous = needsPrevious
+    ? await db.task.findFirst({
+        where: { id, userId },
+        select: { productiveDate: true, dueAt: true },
+      })
+    : null;
+
+  // Safety net: keep schedule <= deadline. When the deadline moves earlier
+  // (e.g. Oct 1 → Sep 30) or any prospective schedule is after the new deadline,
+  // pull productiveDate forward to the new deadline so the task can
+  // surface in Today/Overdue instead of sticking in Upcoming forever.
+  if (input.dueAt !== undefined && input.dueAt !== null) {
+    const newDueKey = resolveProductiveDay(input.dueAt);
+    const prospectiveSchedule =
+      input.productiveDate !== undefined
+        ? (input.productiveDate as string | null)
+        : (previous?.productiveDate ?? null);
+
+    if (prospectiveSchedule && prospectiveSchedule > newDueKey) {
+      dataToUpdate.productiveDate = newDueKey;
+    }
+  }
 
   const updated = await db.task.update({
     where: { id, userId },
@@ -467,8 +490,11 @@ export async function updateTask(
   });
 
   const prevDate = previous?.productiveDate ?? null;
-  const nextDate = (input.productiveDate as string | null | undefined) ?? null;
-  if (previous && prevDate !== nextDate) {
+  const nextDate =
+    ("productiveDate" in dataToUpdate
+      ? (dataToUpdate.productiveDate as string | null | undefined)
+      : undefined) ?? null;
+  if (previous && "productiveDate" in dataToUpdate && prevDate !== nextDate) {
     try {
       const audit = (db as unknown as Record<string, unknown>).taskScheduleHistory as
         | { create: (args: unknown) => Promise<unknown> }

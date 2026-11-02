@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { CheckCircle2, Sparkles, X, Battery, BatteryCharging, BatteryLow } from "lucide-react";
-import { createCheckIn, sessionQueries } from "@features/sessions";
+import { createCheckIn } from "@features/sessions/api/client";
+import { sessionQueries } from "@features/sessions/api/queries";
 import { taskQueries } from "../api/queries";
 import { analyticsQueries } from "@features/analytics";
 import { useQueryClient } from "@tanstack/react-query";
