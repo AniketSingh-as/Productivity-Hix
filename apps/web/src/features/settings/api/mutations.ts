@@ -9,7 +9,7 @@ import {
   deleteActivityOverride,
 } from "./client";
 import { settingsQueries } from "./queries";
-import { timelineQueries } from "@features/timeline";
+import { timelineQueries } from "@features/timeline/api/queries";
 import type {
   UserActivityRuleCreateInput,
   UserActivityRuleUpdateInput,

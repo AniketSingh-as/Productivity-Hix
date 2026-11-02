@@ -8,8 +8,8 @@ import {
   getActivityRules,
   getActivityOverrides,
 } from "./client";
-import { planQueries } from "@features/today";
-import { timelineQueries } from "@features/timeline";
+import { planQueries } from "@features/today/api/queries";
+import { timelineQueries } from "@features/timeline/api/queries";
 
 export const settingsQueries = {
   all: () => ["settings"] as const,

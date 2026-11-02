@@ -18,7 +18,7 @@ import {
   deleteActivityRule,
   deleteActivityOverride,
 } from "../api/client";
-import { timelineQueries } from "@features/timeline";
+import { timelineQueries } from "@features/timeline/api/queries";
 
 const item = {
   hidden: { opacity: 0, y: 8 },
