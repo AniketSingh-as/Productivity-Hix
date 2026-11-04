@@ -1,4 +1,9 @@
-import type { WorkSession, CheckIn, CheckInAmendment } from "@repo/types";
+import type {
+  WorkSession,
+  CheckIn,
+  CheckInAmendment,
+  CheckInEventType,
+} from "@repo/types";
 
 export type { WorkSession, CheckIn, CheckInAmendment };
 
@@ -15,19 +20,32 @@ export interface UpdateSessionInput {
   notes?: string | null;
 }
 
+/**
+ * Mirrors @repo/validation `checkInCreateSchema`. The server never defaults
+ * eventType — which reflection surface produced the row must be stated here.
+ */
 export interface CreateCheckInInput {
   workSessionId?: string | null;
+  sessionId?: string | null;
   taskId?: string | null;
-  intent?: string;
-  progress?: boolean;
-  productive?: boolean | null;
-  blocker?: string | null;
-  outcome?: string | null;
+  windowStart?: string | null;
+  windowEnd?: string | null;
+  eventType: CheckInEventType;
   activityAssessment?: string | null;
+  alignment?: string | null;
+  reasons?: string[];
+  state?: string | null;
   energy?: string | null;
   focus?: string | null;
   note?: string | null;
+  questionVersion?: string;
   source?: string;
+  deeperAnswers?: Record<string, string> | null;
+  intent?: string | null;
+  progress?: boolean | null;
+  blocker?: string | null;
+  productive?: boolean | null;
+  outcome?: string | null;
 }
 
 export interface AmendCheckInInput {

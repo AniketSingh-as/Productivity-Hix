@@ -81,17 +81,18 @@ export function SessionReflectionComposer({
     try {
       if (mode === "create") {
         if (!sessionId) throw new Error("Missing session");
+        // Store only what the user actually said (rule 1): no fabricated
+        // intent/productive/progress derivations, no placeholder blocker.
         await createMutation.mutateAsync({
           workSessionId: sessionId,
           taskId: taskId || null,
-          intent: taskTitle ? `Focus on ${taskTitle}` : "Late focus reflection",
+          eventType: "FOCUS_DEBRIEF",
           activityAssessment: assessment,
           energy,
-          productive: assessment === "deep_focus" || assessment === "useful_not_productive",
-          progress: assessment !== "blocked",
-          blocker: assessment === "blocked" ? outcome.trim() || "Blocked during session" : null,
+          blocker: assessment === "blocked" ? outcome.trim() || null : null,
           outcome: outcome.trim() || null,
           source: "web_focus_late",
+          questionVersion: "v1",
         });
       } else {
         if (!checkIn) throw new Error("Missing reflection");

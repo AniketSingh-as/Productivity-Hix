@@ -45,17 +45,19 @@ export function FocusReflectionModal({ isOpen, onClose, session }: FocusReflecti
     setIsSubmitting(true);
     setSubmitError(null);
     try {
+      // Store only what the user actually said (rule 1): no fabricated
+      // intent/progress/productive derivations, no "Blocked during session"
+      // placeholder text, eventType states which surface produced it.
       await createCheckIn({
         workSessionId: session.id,
         taskId: session.taskId || null,
-        intent: session.taskTitle ? `Focus on ${session.taskTitle}` : "Focus session reflection",
+        eventType: "FOCUS_DEBRIEF",
         activityAssessment: selectedAssessment,
         energy,
-        productive: selectedAssessment === "deep_focus" || selectedAssessment === "useful_not_productive",
-        progress: selectedAssessment !== "blocked",
-        blocker: selectedAssessment === "blocked" ? (outcome || "Blocked during session") : null,
+        blocker: selectedAssessment === "blocked" ? outcome.trim() || null : null,
         outcome: outcome.trim() || null,
         source: "web_focus_ended",
+        questionVersion: "v1",
       });
       // Invalidation through feature factories (never ad-hoc key strings):
       // sessions.all() covers lists + active + check-ins/amendments.
