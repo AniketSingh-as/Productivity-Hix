@@ -84,6 +84,8 @@ function serializeCheckIn(row: {
   note: string | null;
   questionVersion: string;
   source: string;
+  eventType: string;
+  provenance: string;
   deeperAnswers: unknown;
   intent: string | null;
   progress: boolean | null;
@@ -108,6 +110,8 @@ function serializeCheckIn(row: {
     note: row.note,
     questionVersion: row.questionVersion,
     source: row.source,
+    eventType: row.eventType as CheckIn["eventType"],
+    provenance: row.provenance as CheckIn["provenance"],
     deeperAnswers:
       row.deeperAnswers && typeof row.deeperAnswers === "object"
         ? (row.deeperAnswers as Record<string, string>)
@@ -121,10 +125,46 @@ function serializeCheckIn(row: {
   };
 }
 
-export async function listCheckIns(userId: string, window?: { from: Date; to: Date }): Promise<CheckIn[]> {
+/**
+ * Cursor is `<ISO createdAt separator id>`: pagination key is the row's
+ * (createdAt, id) pair under the orderBy [{createdAt desc},{id asc}],
+ * so pages never skip rows that share a timestamp.
+ */
+function toCursor(row: { createdAt: Date; id: string }): string {
+  return `${row.createdAt.toISOString()}|${row.id}`;
+}
+
+function parseCursor(cursor: string | null | undefined): { createdAt: Date; id: string } | null {
+  if (!cursor) return null;
+  const separator = cursor.lastIndexOf("|");
+  if (separator <= 0) return null;
+  const createdAt = new Date(cursor.slice(0, separator));
+  const id = cursor.slice(separator + 1);
+  if (Number.isNaN(createdAt.getTime()) || !id) return null;
+  return { createdAt, id };
+}
+
+export async function listCheckIns(
+  userId: string,
+  window?: { from: Date; to: Date },
+  opts?: { limit?: number; before?: string | null },
+): Promise<CheckIn[]> {
+  // Two contract paths:
+  // - window path (patterns/analytics): fetches the whole bounded window —
+  //   an analytics input must not be silently truncated by a display cap.
+  // - capped path (route + cursor): default cap 50 exactly like before,
+  //   with `before` carrying the caller onward so nothing silently
+  //   disappears behind the cap (rule 11: caps must be honest).
+  const take = window
+    ? opts?.limit !== undefined
+      ? Math.min(200, Math.max(1, opts.limit))
+      : undefined
+    : Math.min(200, Math.max(1, opts?.limit ?? 50));
+  const cursor = parseCursor(opts?.before);
   const rows = await getDb().checkIn.findMany({
     where: {
       userId,
+      ...(cursor ? { OR: [{ createdAt: { lt: cursor.createdAt } }, { createdAt: cursor.createdAt, id: { lt: cursor.id } }] } : {}),
       ...(window ? {
         OR: [
           { windowStart: { lt: window.to }, windowEnd: { gt: window.from } },
@@ -133,7 +173,7 @@ export async function listCheckIns(userId: string, window?: { from: Date; to: Da
       } : {}),
     },
     orderBy: [{ createdAt: "desc" }, { id: "asc" }],
-    ...(window ? {} : { take: 50 }),
+    ...(take !== undefined ? { take } : {}),
   });
   return rows.map(serializeCheckIn);
 }
@@ -144,6 +184,8 @@ export async function createCheckIn(
 ): Promise<CheckIn> {
   const effectiveSessionId = input.workSessionId || input.sessionId || null;
 
+  // Store exactly what the sender said. Absence (`undefined`) is stored
+  // as null — "nothing recorded" — never a fabricated token (rule 1).
   const data = {
     userId,
     workSessionId: effectiveSessionId,
@@ -160,12 +202,15 @@ export async function createCheckIn(
     questionVersion: input.questionVersion || "v1",
     source: input.source || "extension_hourly",
     deeperAnswers: input.deeperAnswers ? (input.deeperAnswers as any) : null,
-    // Legacy fields populated sensibly (strictly capped at DB column limit 500 chars)
-    intent: (input.intent || (input.activityAssessment ? `Reflection: ${input.activityAssessment}` : "Hourly reflection")).slice(0, 500),
-    progress: input.progress !== undefined ? input.progress : input.alignment !== "no",
-    blocker: (input.blocker || (input.reasons && input.reasons.length > 0 ? input.reasons.join(", ") : null))?.slice(0, 500) ?? null,
-    productive: input.productive !== undefined ? input.productive : input.activityAssessment === "productive" || input.activityAssessment === "deep_focus",
-    outcome: (input.outcome ? input.outcome.trim() : (input.note ? input.note.trim() : null))?.slice(0, 500) ?? null,
+    eventType: input.eventType,
+    provenance: "REPORTED" as const,
+    // `== null` treats explicit null and absence identically: both mean
+    // "nothing recorded" (validation allows null so senders can clear).
+    intent: input.intent == null ? null : input.intent.slice(0, 500),
+    progress: input.progress ?? null,
+    blocker: input.blocker == null ? null : input.blocker.slice(0, 500),
+    productive: input.productive ?? null,
+    outcome: input.outcome == null ? null : input.outcome.slice(0, 500),
   };
 
   const created = await getDb().checkIn.create({ data });

@@ -62,6 +62,8 @@ export async function dailyAnalytics(
     note: c.note ?? null,
     questionVersion: c.questionVersion ?? "v1",
     source: c.source ?? "extension_hourly",
+    eventType: c.eventType as CheckIn["eventType"],
+    provenance: c.provenance as CheckIn["provenance"],
     deeperAnswers: (c.deeperAnswers as Record<string, string>) ?? null,
     intent: c.intent ?? null,
     progress: c.progress ?? null,

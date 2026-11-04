@@ -15,7 +15,20 @@ checkInsRouter.use(requireAuth);
 
 checkInsRouter.get("/", async (request, response, next) => {
   try {
-    response.json(await listCheckIns(userIdFrom(request)));
+    const before = typeof request.query.before === "string" ? request.query.before : undefined;
+    const limitRaw = typeof request.query.limit === "string" ? Number(request.query.limit) : undefined;
+    const limit = limitRaw !== undefined && Number.isFinite(limitRaw) ? limitRaw : undefined;
+
+    // Cap honesty (rule 11): the default cap stays 50, but when a page is
+    // full the cursor to continue from is exposed in a response header —
+    // clients satisfied with 50 rows are unaffected; nobody silently
+    // disappears behind the cap.
+    const items = await listCheckIns(userIdFrom(request), undefined, { before, limit });
+    if (items.length >= (limit ?? 50)) {
+      const last = items[items.length - 1];
+      if (last) response.setHeader("x-next-cursor", `${last.createdAt}|${last.id}`);
+    }
+    response.json(items);
   } catch (error) {
     next(error);
   }
