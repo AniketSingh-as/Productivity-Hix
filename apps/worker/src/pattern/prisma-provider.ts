@@ -91,6 +91,7 @@ function serializeCheckIn(row: {
   activityAssessment: string | null; alignment: string | null; reasons: string[];
   state: string | null; energy: string | null; focus: string | null; note: string | null;
   questionVersion: string; source: string; deeperAnswers: unknown;
+  eventType: string; provenance: string;
   intent: string | null; progress: boolean | null; blocker: string | null;
   productive: boolean | null; outcome: string | null; createdAt: Date;
 }): CheckIn {
@@ -110,6 +111,8 @@ function serializeCheckIn(row: {
     note: row.note,
     questionVersion: row.questionVersion,
     source: row.source,
+    eventType: row.eventType as CheckIn["eventType"],
+    provenance: row.provenance as CheckIn["provenance"],
     deeperAnswers: row.deeperAnswers && typeof row.deeperAnswers === "object"
       ? (row.deeperAnswers as Record<string, string>) : null,
     intent: row.intent,
