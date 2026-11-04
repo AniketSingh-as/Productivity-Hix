@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from "react";
 import { CheckCircle2, ArrowLeft, ArrowRight, X, Sparkles } from "lucide-react";
 import type { Task, CheckInPatternCandidate } from "@repo/types";
-import { submitCheckIn } from "../api/client";
+import { getReflectionWindow, submitCheckIn } from "../api/client";
 import { useCheckInDraft } from "./use-checkin-draft";
 
 function Step6Confirmation({
@@ -277,11 +277,19 @@ export function CheckInView({
     setError(null);
 
     const now = new Date();
-    const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000);
+
+    // The window must be what the engine actually tracked: the focus
+    // debrief carries the real session window; the periodic reflection
+    // carries the engine's queued prompt interval — or records as a
+    // point reflection (nulls) when the engine tracked no interval.
+    // Never synthesize a trailing hour the engine never watched.
+    const reflectionWindow = focusContext ? null : await getReflectionWindow().catch(() => null);
+    const windowStart = focusContext ? focusContext.startedAt : reflectionWindow?.windowStart ?? null;
+    const windowEnd = focusContext ? focusContext.endedAt ?? now.toISOString() : reflectionWindow?.windowEnd ?? now.toISOString();
 
     const payload = {
-      windowStart: focusContext?.startedAt ?? oneHourAgo.toISOString(),
-      windowEnd: focusContext?.endedAt ?? now.toISOString(),
+      windowStart,
+      windowEnd,
       workSessionId: focusContext?.workSessionId ?? null,
       taskId: focusContext ? focusContext.taskId : currentTask?.id ?? null,
       activityAssessment: assessment,
@@ -293,7 +301,7 @@ export function CheckInView({
       note: note.trim().slice(0, 500) || null,
       questionVersion: "v1",
       source: focusContext ? "extension_focus_ended" : "extension_hourly",
-      eventType: focusContext ? "FOCUS_DEBRIEF" : "PERIODIC",
+      eventType: focusContext ? ("FOCUS_DEBRIEF" as const) : ("PERIODIC" as const),
       deeperAnswers: Object.keys(deeperAnswers).length > 0 ? deeperAnswers : null,
     };
 

@@ -270,6 +270,12 @@ chrome.runtime.onMessage.addListener(
       void handleSubmitCheckIn(message.payload).then(sendResponse);
       return true;
     }
+    if (message.type === "get-reflection-window") {
+      // The engine's actually-tracked interval for the queued prompt
+      // (nulls when none) — the popup must not invent a window.
+      sendResponse(reflectionEngine.getPendingWindow());
+      return true;
+    }
     if (message.type === "trigger-focus-ended-notification") {
       void showFocusEndedNotification({
         taskTitle: message.taskTitle,

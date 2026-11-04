@@ -10,6 +10,11 @@ interface EngineState {
   lastNotificationClickedAt: number | null;
   lastCompletedCheckInAt: number | null;
   cooldownUntil: number | null;
+  // The engine's actually-tracked reflection window: set when a prompt is
+  // queued/dispatched so the submitted check-in carries a real interval
+  // instead of a synthesized trailing hour. Cleared once consumed.
+  pendingWindowStart: number | null;
+  pendingWindowEnd: number | null;
 }
 
 const DEFAULT_STATE: EngineState = {
@@ -18,6 +23,8 @@ const DEFAULT_STATE: EngineState = {
   lastNotificationClickedAt: null,
   lastCompletedCheckInAt: null,
   cooldownUntil: null,
+  pendingWindowStart: null,
+  pendingWindowEnd: null,
 };
 
 export class ReflectionEngine {
@@ -179,6 +186,30 @@ export class ReflectionEngine {
   public async forceReset() {
     this.state.activeTimeMs = 0;
     this.state.cooldownUntil = null;
+    // Any unconsumed prompt window is stale once the flow is force-reset.
+    this.state.pendingWindowStart = null;
+    this.state.pendingWindowEnd = null;
+    await this.saveState();
+  }
+
+  /**
+   * Window the queued prompt covers — the engine's actually-tracked
+   * interval, or nulls when there is none. Never synthesized.
+   */
+  public getPendingWindow(): { windowStart: string | null; windowEnd: string | null } {
+    const start = this.state.pendingWindowStart;
+    const end = this.state.pendingWindowEnd;
+    return {
+      windowStart: start !== null && start !== undefined ? new Date(start).toISOString() : null,
+      windowEnd: end !== null && end !== undefined ? new Date(end).toISOString() : null,
+    };
+  }
+
+  public async recordCheckInCompleted() {
+    this.state.lastCompletedCheckInAt = Date.now();
+    // The pending window has been consumed by the submitted reflection.
+    this.state.pendingWindowStart = null;
+    this.state.pendingWindowEnd = null;
     await this.saveState();
   }
 
@@ -199,11 +230,6 @@ export class ReflectionEngine {
 
   public async recordNotificationClicked() {
     this.state.lastNotificationClickedAt = Date.now();
-    await this.saveState();
-  }
-
-  public async recordCheckInCompleted() {
-    this.state.lastCompletedCheckInAt = Date.now();
     await this.saveState();
   }
 
@@ -377,6 +403,13 @@ export class ReflectionEngine {
       // Reset accumulators and set cooldown
       this.state.activeTimeMs = 0;
       this.state.lastNotificationSentAt = now;
+      // The engine's real tracked interval for the pending reflection:
+      // from the last completed check-in (the beginning of the
+      // accumulation it just counted) until the prompt moment. When
+      // nothing has ever been completed there is no tracked start — the
+      // window stays null and the reflection records as a point event.
+      this.state.pendingWindowEnd = now;
+      this.state.pendingWindowStart = this.state.lastCompletedCheckInAt;
       
       const intervalSec = this.config.devMode ? (this.config.devIntervalSeconds || 10) : 50 * 60;
       const cooldownMs = this.config.devMode ? 2000 : Math.min(15 * 60 * 1000, intervalSec * 1000);

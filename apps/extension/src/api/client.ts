@@ -305,6 +305,14 @@ export function submitCheckIn(payload: CheckInCreateInput) {
   }>;
 }
 
+/** The engine's actually-tracked interval for the queued prompt, or nulls. */
+export function getReflectionWindow() {
+  return chrome.runtime.sendMessage({ type: "get-reflection-window" }) as Promise<{
+    windowStart: string | null;
+    windowEnd: string | null;
+  }>;
+}
+
 export function getFocusGuardConfig() {
   return chrome.runtime.sendMessage({ type: "get-focus-guard-config" }) as Promise<{
     enabled: boolean;

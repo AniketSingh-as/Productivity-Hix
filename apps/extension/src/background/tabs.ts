@@ -108,10 +108,12 @@ export class TabTracker {
       incognito: flags?.incognito,
     });
 
-    // Development logging as specified in Requirement 7
-    console.log(
-      `[EXTENSION EVENT CREATED]\nsource: ${event.source}\neventId: ${event.eventId}\ninstallationId: ${event.installationId}\ndomain: ${event.data.domain}\ntitle: ${event.data.pageTitle}\ndurationMs: ${event.durationMs}\ntimestamp: ${event.timestamp}`
-    );
+    // Count-only capture (privacy): the event itself may carry page
+    // titles and domains that must never surface in logs. Structured
+    // diagnostics remain behind the recorded analytics event.
+    if (process.env.NODE_ENV !== "production") {
+      console.log(`[extension] telemetry event emitted (${event.eventType})`);
+    }
 
     // Asynchronously record diagnostics
     void recordEventCreated({
