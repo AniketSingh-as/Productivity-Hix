@@ -53,10 +53,14 @@ export const checkInCreateSchema = z.object({
   questionVersion: z.string().trim().min(1).max(50).default("v1"),
   source: z.string().trim().min(1).max(50).default("extension_hourly"),
   deeperAnswers: z.record(z.string(), z.string()).nullable().optional(),
-  eventType: z.enum(["PERIODIC", "AWAY_REVIEW"]).or(z.string()).default("PERIODIC"),
-  // Legacy fields
-  intent: z.string().trim().max(500, "Intent must be at most 500 characters").optional(),
-  progress: z.boolean().optional(),
+  // Which reflection surface produced this row must be stated by the
+  // sender — the server never defaults it (that default was what let
+  // FOCUS_DEBRIEF payloads silently become PERIODIC rows).
+  eventType: z.enum(["PERIODIC", "AWAY_REVIEW", "FOCUS_DEBRIEF", "EOD_ANCHOR"]),
+  // Legacy fields — the sender states them or omits them (absence records
+  // nothing); the server never fills in a value the user did not send.
+  intent: z.string().trim().max(500, "Intent must be at most 500 characters").nullable().optional(),
+  progress: z.boolean().nullable().optional(),
   blocker: z.string().trim().max(500, "Blocker must be at most 500 characters").nullable().optional(),
   productive: z.boolean().nullable().optional(),
   outcome: z.string().trim().max(500, "Outcome must be at most 500 characters").nullable().optional(),

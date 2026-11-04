@@ -249,8 +249,13 @@ model CheckIn {
   source             String       @default("extension_hourly")
   deeperAnswers      Json?        @map("deeper_answers")
   eventType          String       @default("PERIODIC") @map("event_type")
-  intent             String?      @default("Hourly reflection") @db.VarChar(500)
-  progress           Boolean?     @default(true)
+  // A reflection stores only what was actually said or done (rule 1):
+  // no column-level fabrication defaults on intent/progress. The sender
+  // must state eventType explicitly (validation); the DB default stays
+  // only as a backstop for historic inserts.
+  provenance         String       @default("REPORTED") @map("provenance")
+  intent             String?      @db.VarChar(500)
+  progress           Boolean?
   blocker            String?      @db.VarChar(500)
   productive         Boolean?
   outcome            String?      @db.VarChar(500)
