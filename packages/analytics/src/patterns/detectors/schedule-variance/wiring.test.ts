@@ -1,4 +1,5 @@
-import { describe, expect, test } from "vitest";
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
 import { evaluatePatterns, type PatternPipelineInput } from "../../pipeline";
 import { collectScheduleInstances } from "./provider";
 
@@ -83,28 +84,28 @@ function buildInput(extraTaskIds: string[] = []): PatternPipelineInput {
 function scheduleDiagnostic(input: PatternPipelineInput) {
   const result = evaluatePatterns(input);
   const diagnostic = result.diagnostics.perDetector.find((d) => d.identity === "schedule_variance");
-  expect(diagnostic).toBeDefined();
+  assert.notStrictEqual(diagnostic, undefined);
   return diagnostic!;
 }
 
 describe("schedule-variance pipeline wiring (Task 1)", () => {
   test("D4 availability is AVAILABLE with 5 late authoritative instances", () => {
     const diagnostic = scheduleDiagnostic(buildInput());
-    expect(diagnostic.availability).toBe("AVAILABLE");
-    expect(diagnostic.eligibleOccasions).toBe(5);
+    assert.strictEqual(diagnostic.availability, "AVAILABLE");
+    assert.strictEqual(diagnostic.eligibleOccasions, 5);
   });
 
   test("collectScheduleInstances threads authoritative plannedStart from tasks + sessions", () => {
     const input = buildInput();
     const instances = collectScheduleInstances(input.tasks, input.sessions, input.window);
-    expect(instances).toHaveLength(5);
+    assert.strictEqual(instances.length, 5);
     for (const row of LATE) {
       const instance = instances.find((i) => i.taskId === row.taskId);
-      expect(instance).toBeDefined();
+      assert.notStrictEqual(instance, undefined);
       // Authoritative: plannedStart comes verbatim from the task record, never inferred.
-      expect(instance!.plannedStart).toBe(row.planned);
-      expect(instance!.sessions.map((s) => s.id)).toEqual([row.sessionId]);
-      expect(instance!.sessions[0]!.startedAt).toBe(row.actual);
+      assert.strictEqual(instance!.plannedStart, row.planned);
+      assert.deepEqual(instance!.sessions.map((s) => s.id), [row.sessionId]);
+      assert.strictEqual(instance!.sessions[0]!.startedAt, row.actual);
     }
   });
 
@@ -112,10 +113,10 @@ describe("schedule-variance pipeline wiring (Task 1)", () => {
     const input = buildInput(["sv-unplanned"]);
     const instances = collectScheduleInstances(input.tasks, input.sessions, input.window);
     const unplanned = instances.find((i) => i.taskId === "sv-unplanned");
-    expect(unplanned).toBeDefined();
+    assert.notStrictEqual(unplanned, undefined);
     // Null stays null: the episode contract reports NO_PLANNED_START downstream.
-    expect(unplanned!.plannedStart).toBeNull();
-    expect(scheduleDiagnostic(input).availability).toBe("AVAILABLE");
+    assert.strictEqual(unplanned!.plannedStart, null);
+    assert.strictEqual(scheduleDiagnostic(input).availability, "AVAILABLE");
   });
 
   test("D4 stays NOT_AVAILABLE when no instance carries an authoritative plannedStart", () => {
@@ -125,7 +126,7 @@ describe("schedule-variance pipeline wiring (Task 1)", () => {
     const nullOnly = buildInput().tasks.map((t) => ({ ...t, plannedStart: null as string | null }));
     const result = evaluatePatterns({ ...buildInput(), tasks: nullOnly });
     const nullDiagnostic = result.diagnostics.perDetector.find((d) => d.identity === "schedule_variance");
-    expect(diagnostic.availability).toBe("AVAILABLE");
-    expect(nullDiagnostic!.availability).toBe("NOT_AVAILABLE");
+    assert.strictEqual(diagnostic.availability, "AVAILABLE");
+    assert.strictEqual(nullDiagnostic!.availability, "NOT_AVAILABLE");
   });
 });

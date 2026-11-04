@@ -19,6 +19,8 @@ const mockCheckIn = (overrides: Partial<CheckIn> = {}): CheckIn => ({
   note: null,
   questionVersion: "v1",
   source: "test",
+  eventType: "PERIODIC",
+  provenance: "REPORTED",
   intent: null,
   progress: true,
   blocker: null,

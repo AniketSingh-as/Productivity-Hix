@@ -1,4 +1,5 @@
-import { describe, expect, test } from "vitest";
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
 import { composeInsight, type OutcomeInput, type ReflectionInput } from "./index";
 import { fixturePattern, fixtureWindow } from "../patterns/promotion.fixtures";
 
@@ -43,19 +44,19 @@ function alignedComposition() {
 describe("reflection/outcome alignment (Task 6)", () => {
   test("aligned low focus plus assessed outcome yields a detected insight with personal elements", () => {
     const output = composeInsight(alignedComposition());
-    expect(output.status).toBe("DETECTED");
-    expect(output.personalElements).toEqual([
+    assert.strictEqual(output.status, "DETECTED");
+    assert.deepEqual(output.personalElements, [
       { kind: "reflection", recordId: "reflection-1" },
       { kind: "outcome", recordId: "outcome-1" },
     ]);
-    expect(output.claimLevel).toBe("pattern-outcome-association");
+    assert.strictEqual(output.claimLevel, "pattern-outcome-association");
   });
 
   test("same pattern with no reflections or outcomes yields no insight", () => {
     const pattern = fixturePattern("schedule_variance");
     const output = composeInsight({ window: fixtureWindow, patterns: [{ pattern }] });
-    expect(output.status).toBe("NO_INSIGHT");
-    expect(output.personalElements).toEqual([]);
+    assert.strictEqual(output.status, "NO_INSIGHT");
+    assert.deepEqual(output.personalElements, []);
   });
 
   test("reflection under a different context key does not align", () => {
@@ -65,7 +66,7 @@ describe("reflection/outcome alignment (Task 6)", () => {
     ];
     input.outcomes = [];
     const output = composeInsight({ ...input, patterns: [{ pattern: fixturePattern("task_execution_fragmentation") }] });
-    expect(output.status).toBe("NO_INSIGHT");
+    assert.strictEqual(output.status, "NO_INSIGHT");
   });
 
   test("reflection window outside the occasion windows does not align", () => {
@@ -75,7 +76,7 @@ describe("reflection/outcome alignment (Task 6)", () => {
     ];
     input.outcomes = [];
     const output = composeInsight({ ...input, patterns: [{ pattern: fixturePattern("task_execution_fragmentation") }] });
-    expect(output.status).toBe("NO_INSIGHT");
+    assert.strictEqual(output.status, "NO_INSIGHT");
   });
 
   test("context and window without any reported content do not align", () => {
@@ -90,6 +91,6 @@ describe("reflection/outcome alignment (Task 6)", () => {
     ];
     input.outcomes = [];
     const output = composeInsight({ ...input, patterns: [{ pattern: fixturePattern("task_execution_fragmentation") }] });
-    expect(output.status).toBe("NO_INSIGHT");
+    assert.strictEqual(output.status, "NO_INSIGHT");
   });
 });

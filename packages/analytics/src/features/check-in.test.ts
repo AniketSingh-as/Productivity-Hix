@@ -19,6 +19,8 @@ const mockCheckIn = (overrides: Partial<CheckIn> = {}): CheckIn => ({
   note: "Solid progress on backend",
   questionVersion: "v1",
   source: "extension",
+  eventType: "PERIODIC",
+  provenance: "REPORTED",
   intent: "Focus block",
   progress: true,
   blocker: "None",

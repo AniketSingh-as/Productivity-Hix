@@ -1,4 +1,5 @@
-import { describe, expect, test } from "vitest";
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
 import type { EvidenceTimeline, TemporalEvidenceBlock, WorkSession } from "@repo/types";
 import { evaluatePatterns, type PatternPipelineInput } from "../../pipeline";
 
@@ -117,13 +118,13 @@ describe("context-switching primary promotion (Task 2)", () => {
   test("elevated switching (~7/hr vs ~2/hr) promotes context_switching_density as primary co-occurrence", () => {
     const result = evaluatePatterns(buildInput(3));
     const promoted = result.patterns.find((pattern) => pattern.detectorIdentity === "context_switching_density");
-    expect(promoted).toBeDefined();
-    expect(promoted!.claimLevel).toBe("co-occurrence");
-    expect(promoted!.role).toBe("primary");
+    assert.notStrictEqual(promoted, undefined);
+    assert.strictEqual(promoted!.claimLevel, "co-occurrence");
+    assert.strictEqual(promoted!.role, "primary");
   });
 
   test("at-baseline switching stays contributor-only and never reaches the promoted list", () => {
     const result = evaluatePatterns(buildInput(8));
-    expect(result.patterns.some((pattern) => pattern.detectorIdentity === "context_switching_density")).toBe(false);
+    assert.strictEqual(result.patterns.some((pattern) => pattern.detectorIdentity === "context_switching_density"), false);
   });
 });

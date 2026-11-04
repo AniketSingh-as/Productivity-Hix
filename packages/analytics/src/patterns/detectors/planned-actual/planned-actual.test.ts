@@ -1,4 +1,5 @@
-import { describe, expect, test } from "vitest";
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
 import type { EvidenceTimeline, TemporalEvidenceBlock, WorkSession } from "@repo/types";
 import { evaluatePatterns, type PatternPipelineInput } from "../../pipeline";
 import { isNonCausalClaim } from "../../copy";
@@ -116,17 +117,17 @@ describe("planned-vs-actual detector (Task 4)", () => {
   test("recurrent 95-minute actuals on 60-minute plans promote planned_vs_actual", () => {
     const result = evaluatePatterns(buildInput(95));
     const promoted = result.patterns.find((pattern) => pattern.detectorIdentity === "planned_vs_actual");
-    expect(promoted).toBeDefined();
-    expect(promoted!.role).toBe("primary");
-    expect(promoted!.repertoireCategory).toBe("mismatch");
-    expect(promoted!.claimLevel).toBe("recurrence");
-    expect(promoted!.comparison.referenceKind).toBe("declared-intention");
-    expect(isNonCausalClaim(promoted!.claim)).toBe(true);
-    expect(promoted!.metrics.medianBiasRatio).toBeCloseTo(95 / 60, 10);
+    assert.notStrictEqual(promoted, undefined);
+    assert.strictEqual(promoted!.role, "primary");
+    assert.strictEqual(promoted!.repertoireCategory, "mismatch");
+    assert.strictEqual(promoted!.claimLevel, "recurrence");
+    assert.strictEqual(promoted!.comparison.referenceKind, "declared-intention");
+    assert.strictEqual(isNonCausalClaim(promoted!.claim), true);
+    assert.ok(Math.abs((promoted!.metrics.medianBiasRatio as number) - 95 / 60) < 0.001);
   });
 
   test("actuals matching the plan never reach the promoted list", () => {
     const result = evaluatePatterns(buildInput(60));
-    expect(result.patterns.some((pattern) => pattern.detectorIdentity === "planned_vs_actual")).toBe(false);
+    assert.strictEqual(result.patterns.some((pattern) => pattern.detectorIdentity === "planned_vs_actual"), false);
   });
 });

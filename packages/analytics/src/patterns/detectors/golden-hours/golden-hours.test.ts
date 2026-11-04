@@ -1,4 +1,5 @@
-import { describe, expect, test } from "vitest";
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
 import type { CheckIn, EvidenceTimeline, TemporalEvidenceBlock, WorkSession } from "@repo/types";
 import { evaluatePatterns, type PatternPipelineInput } from "../../pipeline";
 
@@ -64,6 +65,8 @@ function checkIn(id: string, userId: string, windowStart: string, windowEnd: str
     note: null,
     questionVersion: "v1",
     source: "synthetic",
+    eventType: "PERIODIC",
+    provenance: "REPORTED",
     intent: null,
     progress: null,
     blocker: null,
@@ -167,17 +170,17 @@ describe("golden-hours focus detector (Task 3)", () => {
   test("calm focused mornings vs busy scattered afternoons promote golden_hours_focus as primary mismatch", () => {
     const result = evaluatePatterns(buildInput(3, 9));
     const promoted = result.patterns.find((pattern) => pattern.detectorIdentity === "golden_hours_focus");
-    expect(promoted).toBeDefined();
-    expect(promoted!.role).toBe("primary");
-    expect(promoted!.repertoireCategory).toBe("mismatch");
-    expect(promoted!.claimLevel).toBe("co-occurrence");
-    expect(promoted!.comparison.referenceKind).toBe("own-history");
-    expect(promoted!.qualification.context.kind).toBe("time-window");
-    expect(promoted!.qualification.context.key).toBe("09:30-11:30 vs 15:00-18:00");
+    assert.notStrictEqual(promoted, undefined);
+    assert.strictEqual(promoted!.role, "primary");
+    assert.strictEqual(promoted!.repertoireCategory, "mismatch");
+    assert.strictEqual(promoted!.claimLevel, "co-occurrence");
+    assert.strictEqual(promoted!.comparison.referenceKind, "own-history");
+    assert.strictEqual(promoted!.qualification.context.kind, "time-window");
+    assert.strictEqual(promoted!.qualification.context.key, "09:30-11:30 vs 15:00-18:00");
   });
 
   test("at-parity mornings and afternoons never reach the promoted list", () => {
     const result = evaluatePatterns(buildInput(3, 5));
-    expect(result.patterns.some((pattern) => pattern.detectorIdentity === "golden_hours_focus")).toBe(false);
+    assert.strictEqual(result.patterns.some((pattern) => pattern.detectorIdentity === "golden_hours_focus"), false);
   });
 });

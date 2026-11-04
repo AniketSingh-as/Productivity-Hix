@@ -1,4 +1,5 @@
-import { describe, expect, test } from "vitest";
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
 import type { EvidenceTimeline, TemporalEvidenceBlock, WorkSession } from "@repo/types";
 import { evaluatePatterns, type PatternPipelineInput } from "./pipeline";
 
@@ -108,22 +109,22 @@ function buildInput(): PatternPipelineInput {
 describe("honest early-signals tier (days 1-6)", () => {
   test("two days of data stays insufficient-evidence but emits a low-confidence early signal", () => {
     const result = evaluatePatterns(buildInput());
-    expect(result.state).toBe("insufficient-evidence");
-    expect(result.patterns).toHaveLength(0);
-    expect(result.earlySignals.length).toBeGreaterThan(0);
+    assert.strictEqual(result.state, "insufficient-evidence");
+    assert.strictEqual(result.patterns.length, 0);
+    assert.ok(result.earlySignals.length > 0);
     const first = result.earlySignals[0]!;
-    expect(first.confidence).toBe("low");
-    expect(first.headline.trim().length).toBeGreaterThan(0);
-    expect(first.needsMoreDays).toBeGreaterThanOrEqual(1);
-    expect(first.claimLevel).toBe("co-occurrence");
+    assert.strictEqual(first.confidence, "low");
+    assert.ok(first.headline.trim().length > 0);
+    assert.ok(first.needsMoreDays >= 1);
+    assert.strictEqual(first.claimLevel, "co-occurrence");
   });
 
   test("early signals never enter the promoted pattern list", () => {
     const result = evaluatePatterns(buildInput());
-    expect(result.patterns).toHaveLength(0);
+    assert.strictEqual(result.patterns.length, 0);
     for (const signal of result.earlySignals) {
-      expect(signal.confidence).toBe("low");
-      expect(signal.sessions).toBeGreaterThanOrEqual(2);
+      assert.strictEqual(signal.confidence, "low");
+      assert.ok(signal.sessions >= 2);
     }
   });
 
@@ -132,6 +133,6 @@ describe("honest early-signals tier (days 1-6)", () => {
     const oneSession = input.sessions.slice(0, 1);
     const oneBlocks = oneSession.flatMap((session) => hourlyBlocks(session.startedAt, 8));
     const result = evaluatePatterns({ ...input, sessions: oneSession, timeline: timelineFor(WINDOW, oneBlocks) });
-    expect(result.earlySignals).toHaveLength(0);
+    assert.strictEqual(result.earlySignals.length, 0);
   });
 });

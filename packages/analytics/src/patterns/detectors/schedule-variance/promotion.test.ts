@@ -1,4 +1,5 @@
-import { describe, expect, test } from "vitest";
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
 import { evaluatePatterns, type PatternPipelineInput } from "../../pipeline";
 
 const WINDOW = { start: "2026-09-01T00:00:00.000Z", end: "2026-09-15T00:00:00.000Z" };
@@ -67,9 +68,9 @@ describe("schedule-variance promotion (D4)", () => {
   test("DETECTED late-start recurrence promotes a primary schedule_variance pattern", () => {
     const result = evaluatePatterns(buildInput());
     const found = result.patterns.find((p) => p.detectorIdentity === "schedule_variance");
-    expect(found).toBeDefined();
-    expect(found?.claimLevel).toBe("recurrence");
-    expect(found?.repertoireCategory).toBe("mismatch");
+    assert.notStrictEqual(found, undefined);
+    assert.strictEqual(found?.claimLevel, "recurrence");
+    assert.strictEqual(found?.repertoireCategory, "mismatch");
   });
 
   test("on-time starts do not promote schedule_variance", () => {
@@ -85,6 +86,6 @@ describe("schedule-variance promotion (D4)", () => {
       source: "manual" as const,
     }));
     const result = evaluatePatterns(input);
-    expect(result.patterns.find((p) => p.detectorIdentity === "schedule_variance")).toBeUndefined();
+    assert.strictEqual(result.patterns.find((p) => p.detectorIdentity === "schedule_variance"), undefined);
   });
 });

@@ -1,4 +1,5 @@
-import { describe, expect, test } from "vitest";
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
 import type { EvidenceTimeline, TemporalEvidenceBlock, WorkSession } from "@repo/types";
 import { evaluatePatterns, type PatternPipelineInput } from "../../pipeline";
 import { isNonCausalClaim } from "../../copy";
@@ -150,16 +151,16 @@ describe("escape-hatch detector (Task 4)", () => {
   test("friction followed by escape-context activity promotes escape_hatch as co-occurrence", () => {
     const result = evaluatePatterns(buildInput(true));
     const promoted = result.patterns.find((pattern) => pattern.detectorIdentity === "escape_hatch");
-    expect(promoted).toBeDefined();
-    expect(promoted!.role).toBe("primary");
-    expect(promoted!.claimLevel).toBe("co-occurrence");
-    expect(promoted!.comparison.referenceKind).toBe("declared-intention");
-    expect(isNonCausalClaim(promoted!.claim)).toBe(true);
-    expect(promoted!.metrics.escapeShare).toBe(1);
+    assert.notStrictEqual(promoted, undefined);
+    assert.strictEqual(promoted!.role, "primary");
+    assert.strictEqual(promoted!.claimLevel, "co-occurrence");
+    assert.strictEqual(promoted!.comparison.referenceKind, "declared-intention");
+    assert.strictEqual(isNonCausalClaim(promoted!.claim), true);
+    assert.strictEqual(promoted!.metrics.escapeShare, 1);
   });
 
   test("friction without escape-context activity never reaches the promoted list", () => {
     const result = evaluatePatterns(buildInput(false));
-    expect(result.patterns.some((pattern) => pattern.detectorIdentity === "escape_hatch")).toBe(false);
+    assert.strictEqual(result.patterns.some((pattern) => pattern.detectorIdentity === "escape_hatch"), false);
   });
 });

@@ -1,4 +1,5 @@
-import { describe, expect, test } from "vitest";
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
 import type { EvidenceTimeline, TemporalEvidenceBlock, WorkSession } from "@repo/types";
 import { evaluatePatterns, type PatternPipelineInput } from "../../pipeline";
 import { isNonCausalClaim } from "../../copy";
@@ -117,18 +118,18 @@ describe("start-friction detector (Task 4)", () => {
   test("recurrent 45-minute start delays promote start_friction as primary friction", () => {
     const result = evaluatePatterns(buildInput(45));
     const promoted = result.patterns.find((pattern) => pattern.detectorIdentity === "start_friction");
-    expect(promoted).toBeDefined();
-    expect(promoted!.role).toBe("primary");
-    expect(promoted!.repertoireCategory).toBe("friction");
-    expect(promoted!.claimLevel).toBe("recurrence");
-    expect(promoted!.comparison.referenceKind).toBe("declared-intention");
-    expect(promoted!.qualification.context.kind).toBe("commitment");
-    expect(isNonCausalClaim(promoted!.claim)).toBe(true);
-    expect(promoted!.metrics.medianLatencySeconds).toBe(45 * 60);
+    assert.notStrictEqual(promoted, undefined);
+    assert.strictEqual(promoted!.role, "primary");
+    assert.strictEqual(promoted!.repertoireCategory, "friction");
+    assert.strictEqual(promoted!.claimLevel, "recurrence");
+    assert.strictEqual(promoted!.comparison.referenceKind, "declared-intention");
+    assert.strictEqual(promoted!.qualification.context.kind, "commitment");
+    assert.strictEqual(isNonCausalClaim(promoted!.claim), true);
+    assert.strictEqual(promoted!.metrics.medianLatencySeconds, 45 * 60);
   });
 
   test("on-time starts never reach the promoted list", () => {
     const result = evaluatePatterns(buildInput(0));
-    expect(result.patterns.some((pattern) => pattern.detectorIdentity === "start_friction")).toBe(false);
+    assert.strictEqual(result.patterns.some((pattern) => pattern.detectorIdentity === "start_friction"), false);
   });
 });
