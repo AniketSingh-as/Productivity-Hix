@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckCircle2, Sparkles, X, Battery, BatteryCharging, BatteryLow } from "lucide-react";
-import { createCheckIn } from "@features/sessions/api/client";
+import { createCheckIn, deliverPromptEvent, resolvePromptEvent } from "@features/sessions/api/client";
 import { sessionQueries } from "@features/sessions/api/queries";
 import { taskQueries } from "../api/queries";
 import { analyticsQueries } from "@features/analytics";
@@ -20,19 +20,44 @@ interface FocusReflectionModalProps {
 }
 
 const ASSESSMENTS = [
-  { id: "deep_focus", label: "Deep Flow", desc: "Immersion & high clarity", color: "emerald" },
-  { id: "useful_not_productive", label: "Good Progress", desc: "Steady forward momentum", color: "blue" },
-  { id: "distracted", label: "Distracted", desc: "Context switching / tangents", color: "amber" },
-  { id: "blocked", label: "Blocked", desc: "Hit technical wall or bottleneck", color: "rose" },
+  { id: "deep_focus", label: "Deep Flow", desc: "Immersion & high clarity" },
+  { id: "useful_not_productive", label: "Good Progress", desc: "Steady forward momentum" },
+  { id: "distracted", label: "Distracted", desc: "Context switching / tangents" },
+  { id: "blocked", label: "Blocked", desc: "Hit technical wall or bottleneck" },
 ] as const;
 
 export function FocusReflectionModal({ isOpen, onClose, session }: FocusReflectionModalProps) {
   const queryClient = useQueryClient();
-  const [selectedAssessment, setSelectedAssessment] = useState<string>("deep_focus");
-  const [energy, setEnergy] = useState<"low" | "medium" | "high">("medium");
+  // No pre-selected answers (rule 6): an unset question stays unset until
+  // the user picks it — the server must never receive an answer nobody gave.
+  const [selectedAssessment, setSelectedAssessment] = useState<string | null>(null);
+  const [energy, setEnergy] = useState<"low" | "medium" | "high" | null>(null);
   const [outcome, setOutcome] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  // Delivered-prompt correlation for the honest skip/answered denominator:
+  // opening this debrief delivers a SESSION_DEBRIEF prompt, and the submit
+  // (ANSWERED via promptEventId) or skip (SKIPPED endpoint) closes it.
+  const [promptEventId, setPromptEventId] = useState<string | null>(null);
+
+  const sessionId = session?.id ?? null;
+
+  useEffect(() => {
+    if (!isOpen || !sessionId) return;
+    let cancelled = false;
+    setPromptEventId(null);
+    deliverPromptEvent({ type: "SESSION_DEBRIEF", refId: sessionId })
+      .then((record) => {
+        if (!cancelled) setPromptEventId(record.id);
+      })
+      .catch(() => {
+        // Degraded honestly: without a delivered row there is nothing to
+        // correlate; the reflection still saves without promptEventId.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, sessionId]);
 
   if (!isOpen || !session) return null;
 
@@ -40,8 +65,14 @@ export function FocusReflectionModal({ isOpen, onClose, session }: FocusReflecti
     ? Math.max(1, Math.round(session.durationSeconds / 60))
     : 1;
 
+  // At least one question the user actually answered, else nothing to save —
+  // the button stays off so an accidental tap can't record machine answers.
+  const hasAnswered =
+    selectedAssessment !== null || energy !== null || outcome.trim().length > 0;
+
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (!hasAnswered || isSubmitting) return;
     setIsSubmitting(true);
     setSubmitError(null);
     try {
@@ -58,6 +89,7 @@ export function FocusReflectionModal({ isOpen, onClose, session }: FocusReflecti
         outcome: outcome.trim() || null,
         source: "web_focus_ended",
         questionVersion: "v1",
+        promptEventId,
       });
       // Invalidation through feature factories (never ad-hoc key strings):
       // sessions.all() covers lists + active + check-ins/amendments.
@@ -65,6 +97,7 @@ export function FocusReflectionModal({ isOpen, onClose, session }: FocusReflecti
       queryClient.invalidateQueries({ queryKey: sessionQueries.all() });
       queryClient.invalidateQueries({ queryKey: taskQueries.lists() });
       queryClient.invalidateQueries({ queryKey: taskQueries.details() });
+      setPromptEventId(null);
       onClose();
     } catch (err) {
       console.error("Failed to save focus reflection:", err);
@@ -73,6 +106,20 @@ export function FocusReflectionModal({ isOpen, onClose, session }: FocusReflecti
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  // Skip (one tap, DR-5): record delivered+skipped for the denominator, then
+  // close instantly. Nothing here fabricates a check-in row.
+  const handleSkip = async () => {
+    if (promptEventId) {
+      try {
+        await resolvePromptEvent(promptEventId, { resolution: "SKIPPED" });
+      } catch {
+        // Lifecycle best-effort; the close itself must not be blocked.
+      }
+      setPromptEventId(null);
+    }
+    onClose();
   };
 
   return (
@@ -201,15 +248,15 @@ export function FocusReflectionModal({ isOpen, onClose, session }: FocusReflecti
           <div className="flex items-center justify-end gap-2.5 pt-1">
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleSkip}
               className="px-3.5 py-2 text-xs font-medium text-text-muted hover:text-text-secondary transition-colors cursor-pointer"
             >
               Skip
             </button>
             <button
               type="submit"
-              disabled={isSubmitting}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-xl bg-text-primary text-bg-primary hover:opacity-90 transition-opacity disabled:opacity-50 cursor-pointer font-semibold shadow-sm"
+              disabled={isSubmitting || !hasAnswered}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-xl bg-text-primary text-bg-primary hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer font-semibold shadow-sm"
             >
               <CheckCircle2 size={13} />
               <span>{isSubmitting ? "Saving..." : "Complete Reflection"}</span>

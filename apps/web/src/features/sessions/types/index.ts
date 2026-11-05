@@ -46,6 +46,31 @@ export interface CreateCheckInInput {
   blocker?: string | null;
   productive?: boolean | null;
   outcome?: string | null;
+  /** Delivered prompt this check-in answers; the server resolves it ANSWERED atomically. */
+  promptEventId?: string | null;
+}
+
+/** Lifecycle record of a delivered reflection prompt (rule 6 + DR-5). */
+export interface PromptEvent {
+  id: string;
+  type: string;
+  deliveredAt: string;
+  resolvedAt: string | null;
+  resolution: string | null;
+  refId: string | null;
+}
+
+/** Which reflection surface a delivered prompt belongs to. */
+export type PromptEventType = "SESSION_DEBRIEF" | "PERIODIC" | "AWAY_REVIEW" | "EOD_ANCHOR";
+
+export interface DeliverPromptEventInput {
+  type: PromptEventType;
+  refId?: string | null;
+}
+
+/** Only real lifecycle outcomes are recordable. */
+export interface ResolvePromptEventInput {
+  resolution: "ANSWERED" | "SKIPPED";
 }
 
 export interface AmendCheckInInput {

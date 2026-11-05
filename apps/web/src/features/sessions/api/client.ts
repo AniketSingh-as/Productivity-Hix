@@ -9,6 +9,9 @@ import type {
   AmendCheckInInput,
   SessionListFilters,
   SessionObservedSummary,
+  PromptEvent,
+  DeliverPromptEventInput,
+  ResolvePromptEventInput,
 } from "../types";
 
 export function getSessions(filters?: SessionListFilters) {
@@ -99,6 +102,20 @@ export function getCheckIns() {
 
 export function createCheckIn(input: CreateCheckInInput) {
   return apiFetch<CheckIn>("/api/check-ins", jsonBody(input));
+}
+
+/**
+ * Records that a reflection prompt was delivered (rule 6 + DR-5). Delivery
+ * is a lifecycle row, not a check-in — a skipped prompt counts against the
+ * denominator without inventing an empty reflection.
+ */
+export function deliverPromptEvent(input: DeliverPromptEventInput) {
+  return apiFetch<PromptEvent>("/api/check-ins/prompt-events", jsonBody(input));
+}
+
+/** Closes a delivered prompt with the user's one-tap resolution (skip). */
+export function resolvePromptEvent(id: string, input: ResolvePromptEventInput) {
+  return apiFetch<PromptEvent>(`/api/check-ins/prompt-events/${id}/resolve`, jsonBody(input));
 }
 
 export function amendCheckIn(id: string, input: AmendCheckInInput) {

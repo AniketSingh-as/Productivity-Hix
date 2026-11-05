@@ -1,13 +1,22 @@
 import path from "node:path";
 import { defineConfig } from "vitest/config";
+import react from "@vitejs/plugin-react";
 
 export default defineConfig({
+  plugins: [
+    // Component tests are real JSX/TSX files, but Next.js pins tsconfig
+    // jsx: "preserve" and vite's default esbuild transform honours it —
+    // which leaves JSX untransformed for vitest. plugin-react owns the
+    // transform here (test runtime only; `next build` is untouched).
+    react(),
+  ],
   esbuild: {
     jsx: "automatic",
   },
   resolve: {
     alias: {
       "@shared": path.resolve(__dirname, "src/shared"),
+      "@features": path.resolve(__dirname, "src/features"),
       "@": path.resolve(__dirname, "src"),
     },
   },
