@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from "react";
 import { CheckCircle2, ArrowLeft, ArrowRight, X, Sparkles } from "lucide-react";
 import type { Task, CheckInPatternCandidate } from "@repo/types";
-import { getReflectionWindow, submitCheckIn } from "../api/client";
+import { getReflectionPrompt, skipPromptEvent, submitCheckIn } from "../api/client";
 import { useCheckInDraft } from "./use-checkin-draft";
 
 function Step6Confirmation({
@@ -183,6 +183,34 @@ export function CheckInView({
   const [offlineQueued, setOfflineQueued] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // The delivered prompt for this reflection (periodic flow only): real
+  // window context plus the lifecycle id that ties submit/skip to the
+  // delivered denominator row. One fetch at mount — the prompt moment.
+  const [reflectionPrompt, setReflectionPrompt] = useState<{
+    windowStart: string | null;
+    windowEnd: string | null;
+    promptEventId: string | null;
+  } | null>(null);
+  const [exitResolved, setExitResolved] = useState(false);
+  useEffect(() => {
+    if (!focusContext) {
+      getReflectionPrompt().then(setReflectionPrompt).catch(() => {});
+    }
+  }, [focusContext]);
+
+  // Resolve-and-exit: closing without submitting counts the delivered prompt
+  // as SKIPPED (honest denominator — the prompt was seen, not answered).
+  // Best-effort: an offline skip never blocks closing the popup.
+  const resolveAndExit = async (exit: () => void) => {
+    if (reflectionPrompt?.promptEventId && !exitResolved) {
+      setExitResolved(true);
+      await skipPromptEvent();
+    }
+    exit();
+  };
+
+  const handleCancel = () => resolveAndExit(() => { if (isStandalone) notifyClose(); else onCancel(); });
+
   // Draft autosave: popup closes ("got cut") lose everything typed without
   // this — the fields below live only in React state otherwise.
   const draftContextKey = focusContext?.workSessionId
@@ -283,9 +311,10 @@ export function CheckInView({
     // carries the engine's queued prompt interval — or records as a
     // point reflection (nulls) when the engine tracked no interval.
     // Never synthesize a trailing hour the engine never watched.
-    const reflectionWindow = focusContext ? null : await getReflectionWindow().catch(() => null);
-    const windowStart = focusContext ? focusContext.startedAt : reflectionWindow?.windowStart ?? null;
-    const windowEnd = focusContext ? focusContext.endedAt ?? now.toISOString() : reflectionWindow?.windowEnd ?? now.toISOString();
+    const windowStart = focusContext ? focusContext.startedAt : reflectionPrompt?.windowStart ?? null;
+    const windowEnd = focusContext
+      ? focusContext.endedAt ?? now.toISOString()
+      : reflectionPrompt?.windowEnd ?? now.toISOString();
 
     const payload = {
       windowStart,
@@ -293,15 +322,16 @@ export function CheckInView({
       workSessionId: focusContext?.workSessionId ?? null,
       taskId: focusContext ? focusContext.taskId : currentTask?.id ?? null,
       activityAssessment: assessment,
-      alignment: isBreak ? null : (alignment ?? "yes"),
+      alignment: isBreak ? null : alignment,
       reasons: isBreak ? [] : selectedReasons,
-      state: state ?? "neutral",
-      energy: energy ?? "medium",
-      focus: focus ?? "focused",
+      state: state,
+      energy: energy,
+      focus: focus,
       note: note.trim().slice(0, 500) || null,
       questionVersion: "v1",
       source: focusContext ? "extension_focus_ended" : "extension_hourly",
       eventType: focusContext ? ("FOCUS_DEBRIEF" as const) : ("PERIODIC" as const),
+      promptEventId: focusContext ? null : reflectionPrompt?.promptEventId ?? null,
       deeperAnswers: Object.keys(deeperAnswers).length > 0 ? deeperAnswers : null,
     };
 
@@ -344,10 +374,7 @@ export function CheckInView({
         <button
           type="button"
           onClick={() => {
-            if (step === 1) {
-              if (isStandalone) notifyClose();
-              else onCancel();
-            }
+            if (step === 1) handleCancel();
             else if (step === 4 && isBreak) setStep(1);
             else if (step === 4 && !shouldAskBlocker) setStep(2);
             else setStep((prev) => Math.max(1, prev - 1) as any);
@@ -363,7 +390,7 @@ export function CheckInView({
 
         <button
           type="button"
-          onClick={isStandalone ? notifyClose : onCancel}
+          onClick={handleCancel}
           style={{ background: "transparent", border: 0, color: "var(--text-muted)", padding: 0, cursor: "pointer" }}
           title="Exit check-in"
         >
@@ -616,7 +643,14 @@ export function CheckInView({
             </div>
           </div>
 
-          <button className="primary-button full" style={{ marginTop: 6 }} onClick={() => setStep(5)}>
+          {/* Rule 6: these three are user-said answers, never defaults — the
+              wizard cannot advance until the user actually picked each. */}
+          <button
+            className="primary-button full"
+            style={{ marginTop: 6, opacity: !state || !energy || !focus ? 0.5 : 1, cursor: !state || !energy || !focus ? "not-allowed" : "pointer" }}
+            disabled={!state || !energy || !focus}
+            onClick={() => setStep(5)}
+          >
             Next <ArrowRight size={13} />
           </button>
         </section>

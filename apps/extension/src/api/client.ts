@@ -8,6 +8,8 @@ import type {
   DailyGoal,
   GoalOutcome,
   UserPreferences,
+  PromptEvent,
+  PromptEventType,
 } from "@repo/types";
 import type { ActivitySummary } from "@repo/types";
 import type { TelemetryBatch, BatchIngestionResult } from "@repo/telemetry";
@@ -64,6 +66,20 @@ export class ExtensionApiClient {
   }
   getCheckIns() { return this.request<CheckIn[]>("/api/check-ins"); }
   getCheckInPatterns() { return this.request<CheckInPatternCandidate[]>("/api/check-ins/patterns"); }
+
+  deliverPromptEvent(input: { type: PromptEventType; refId?: string | null }) {
+    return this.request<PromptEvent>("/api/check-ins/prompt-events", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  resolvePromptEvent(id: string, input: { resolution: "ANSWERED" | "SKIPPED" }) {
+    return this.request<PromptEvent>(`/api/check-ins/prompt-events/${id}/resolve`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
   
   getTodayPlan(date?: string, timezone?: string) {
     const params = new URLSearchParams();
@@ -305,12 +321,37 @@ export function submitCheckIn(payload: CheckInCreateInput) {
   }>;
 }
 
-/** The engine's actually-tracked interval for the queued prompt, or nulls. */
-export function getReflectionWindow() {
-  return chrome.runtime.sendMessage({ type: "get-reflection-window" }) as Promise<{
+/** The engine's queued prompt: its real tracked interval plus the lifecycle event id. */
+export function getReflectionPrompt() {
+  return chrome.runtime.sendMessage({ type: "get-reflection-prompt" }) as Promise<{
     windowStart: string | null;
     windowEnd: string | null;
+    promptEventId: string | null;
   }>;
+}
+
+/**
+ * Best-effort delivery of a prompt lifecycle event. Failure resolves to
+ * null — consumers degrade to uncorrelated submissions instead of failing
+ * the reflection flow over a bookkeeping row.
+ */
+export async function deliverPromptEvent(input: { type: PromptEventType; refId?: string | null }) {
+  try {
+    return await apiClient.deliverPromptEvent(input);
+  } catch {
+    return null;
+  }
+}
+
+/** One-tap skip of a delivered prompt; routed through the background so the
+ * engine's pending context is consumed too. Best-effort, never blocks close. */
+export async function skipPromptEvent() {
+  try {
+    await chrome.runtime.sendMessage({ type: "skip-reflection-prompt" });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function getFocusGuardConfig() {

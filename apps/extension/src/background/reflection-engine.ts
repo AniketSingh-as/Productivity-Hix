@@ -15,6 +15,11 @@ interface EngineState {
   // instead of a synthesized trailing hour. Cleared once consumed.
   pendingWindowStart: number | null;
   pendingWindowEnd: number | null;
+  // Delivered prompt lifecycle record — the denominator row for this prompt
+  // (skip resolves SKIPPED, submitting the check-in resolves ANSWERED
+  // atomically server-side). null = delivery failed/offline; the reflection
+  // then saves uncorrelated rather than fabricating a denominator entry.
+  pendingPromptEventId: string | null;
 }
 
 const DEFAULT_STATE: EngineState = {
@@ -25,6 +30,7 @@ const DEFAULT_STATE: EngineState = {
   cooldownUntil: null,
   pendingWindowStart: null,
   pendingWindowEnd: null,
+  pendingPromptEventId: null,
 };
 
 export class ReflectionEngine {
@@ -189,6 +195,7 @@ export class ReflectionEngine {
     // Any unconsumed prompt window is stale once the flow is force-reset.
     this.state.pendingWindowStart = null;
     this.state.pendingWindowEnd = null;
+    this.state.pendingPromptEventId = null;
     await this.saveState();
   }
 
@@ -205,11 +212,24 @@ export class ReflectionEngine {
     };
   }
 
+  /**
+   * The full queued prompt context for the popup: real window + the delivered
+   * prompt lifecycle id (drives answered/skipped resolution).
+   */
+  public getPendingPrompt(): {
+    windowStart: string | null;
+    windowEnd: string | null;
+    promptEventId: string | null;
+  } {
+    return { ...this.getPendingWindow(), promptEventId: this.state.pendingPromptEventId };
+  }
+
   public async recordCheckInCompleted() {
     this.state.lastCompletedCheckInAt = Date.now();
     // The pending window has been consumed by the submitted reflection.
     this.state.pendingWindowStart = null;
     this.state.pendingWindowEnd = null;
+    this.state.pendingPromptEventId = null;
     await this.saveState();
   }
 
@@ -410,6 +430,10 @@ export class ReflectionEngine {
       // window stays null and the reflection records as a point event.
       this.state.pendingWindowEnd = now;
       this.state.pendingWindowStart = this.state.lastCompletedCheckInAt;
+      // Deliver the prompt lifecycle record (rule 6 + DR-5): a skipped or
+      // answered prompt counts in the denominator honestly. Delivery is
+      // best-effort — offline, the reflection saves uncorrelated.
+      this.state.pendingPromptEventId = await this.deliverPeriodicPrompt();
       
       const intervalSec = this.config.devMode ? (this.config.devIntervalSeconds || 10) : 50 * 60;
       const cooldownMs = this.config.devMode ? 2000 : Math.min(15 * 60 * 1000, intervalSec * 1000);
@@ -424,6 +448,38 @@ export class ReflectionEngine {
       await this.saveState();
     } finally {
       this.isTriggering = false;
+    }
+  }
+
+  private async deliverPeriodicPrompt(): Promise<string | null> {
+    try {
+      const { deliverPromptEvent } = await import("../api/client");
+      const record = await deliverPromptEvent({ type: "PERIODIC" });
+      return record?.id ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Popup exit without an answer: the delivered prompt resolves SKIPPED and
+   * the engine's pending context is consumed — a later unrelated reflection
+   * can never re-correlate to it.
+   */
+  public async skipPendingPrompt() {
+    const id = this.state.pendingPromptEventId;
+    this.state.pendingPromptEventId = null;
+    this.state.pendingWindowStart = null;
+    this.state.pendingWindowEnd = null;
+    await this.saveState();
+    if (id) {
+      try {
+        const { apiClient } = await import("../api/client");
+        await apiClient.resolvePromptEvent(id, { resolution: "SKIPPED" });
+      } catch {
+        // Offline skip: the prompt stays as delivered on the server; the
+        // engine context is already cleared so no stale correlation remains.
+      }
     }
   }
 }

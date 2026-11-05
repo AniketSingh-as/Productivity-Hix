@@ -270,10 +270,17 @@ chrome.runtime.onMessage.addListener(
       void handleSubmitCheckIn(message.payload).then(sendResponse);
       return true;
     }
-    if (message.type === "get-reflection-window") {
-      // The engine's actually-tracked interval for the queued prompt
-      // (nulls when none) — the popup must not invent a window.
-      sendResponse(reflectionEngine.getPendingWindow());
+    if (message.type === "get-reflection-prompt") {
+      // The engine's queued prompt: actually-tracked interval (nulls when
+      // none) plus the delivered prompt lifecycle id — the popup must not
+      // invent either.
+      sendResponse(reflectionEngine.getPendingPrompt());
+      return true;
+    }
+    if (message.type === "skip-reflection-prompt") {
+      // Popup exited without answering: resolve SKIPPED best-effort.
+      void reflectionEngine.skipPendingPrompt();
+      sendResponse({ success: true });
       return true;
     }
     if (message.type === "trigger-focus-ended-notification") {
