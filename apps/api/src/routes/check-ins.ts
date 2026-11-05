@@ -1,12 +1,19 @@
 import { Router } from "express";
-import { checkInCreateSchema, checkInUpdateSchema } from "@repo/validation";
+import {
+  checkInCreateSchema,
+  checkInUpdateSchema,
+  promptEventCreateSchema,
+  promptEventResolveSchema,
+} from "@repo/validation";
 import { requireAuth, userIdFrom } from "../middleware/auth";
 import {
   amendCheckIn,
   createCheckIn,
+  deliverPromptEvent,
   listCheckInAmendments,
   listCheckIns,
   getCheckInPatterns,
+  resolvePromptEvent,
 } from "../services/check-ins/service";
 import { wsManager } from "../services/websocket/server";
 
@@ -37,6 +44,29 @@ checkInsRouter.get("/", async (request, response, next) => {
 checkInsRouter.get("/patterns", async (request, response, next) => {
   try {
     response.json(await getCheckInPatterns(userIdFrom(request)));
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Reflection prompt lifecycle (rule 6 + DR-5): delivery + resolution records.
+// Declared before the /:id routes so path segments never shadow them.
+checkInsRouter.post("/prompt-events", async (request, response, next) => {
+  try {
+    const parsed = promptEventCreateSchema.parse(request.body);
+    const promptEvent = await deliverPromptEvent(userIdFrom(request), parsed);
+    response.status(201).json(promptEvent);
+  } catch (error) {
+    next(error);
+  }
+});
+
+checkInsRouter.post("/prompt-events/:id/resolve", async (request, response, next) => {
+  try {
+    const userId = userIdFrom(request);
+    const parsed = promptEventResolveSchema.parse(request.body);
+    const promptEvent = await resolvePromptEvent(userId, request.params.id, parsed);
+    response.json(promptEvent);
   } catch (error) {
     next(error);
   }

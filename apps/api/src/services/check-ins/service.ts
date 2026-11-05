@@ -1,5 +1,5 @@
-import type { CheckIn, CheckInAmendment, CheckInPatternCandidate } from "@repo/types";
-import type { CheckInCreateInput, CheckInUpdateInput } from "@repo/validation";
+import type { CheckIn, CheckInAmendment, CheckInPatternCandidate, PromptEvent, PromptEventType, PromptEventResolution } from "@repo/types";
+import type { CheckInCreateInput, CheckInUpdateInput, PromptEventCreateInput, PromptEventResolveInput } from "@repo/validation";
 import { getDb } from "../../lib/prisma";
 
 const DEEPER_QUESTION_CATALOG: Record<
@@ -213,8 +213,105 @@ export async function createCheckIn(
     outcome: input.outcome == null ? null : input.outcome.slice(0, 500),
   };
 
-  const created = await getDb().checkIn.create({ data });
+  const db = getDb();
+
+  // Prompt lifecycle (rule 6 + DR-5): when the check-in answers a delivered
+  // prompt, resolve that prompt atomically with the reflection insert — one
+  // request, one write epoch. An unknown/foreign promptEventId aborts the
+  // whole thing instead of silently leaving a dangling lifecycle record.
+  if (input.promptEventId) {
+    const ownership = await db.reflectionPromptEvent.findFirst({
+      where: { id: input.promptEventId, userId },
+      select: { id: true },
+    });
+    if (!ownership) {
+      const error = new Error("Unknown prompt event for this user") as Error & { status?: number };
+      error.status = 400;
+      throw error;
+    }
+    const created = await db.$transaction(async (tx) => {
+      const row = await tx.checkIn.create({ data });
+      // updateMany + count: a stale client replaying an already-resolved
+      // promptEventId (e.g. an old popup draft) must not flip SKIPPED to
+      // ANSWERED — a prompt resolves exactly once. The check-in still
+      // saves; it just stays uncorrelated rather than failing reflects.
+      const resolved = await tx.reflectionPromptEvent.updateMany({
+        where: { id: ownership.id, resolvedAt: null },
+        data: { resolvedAt: new Date(), resolution: "ANSWERED", refId: row.id },
+      });
+      if (resolved.count === 0) {
+        console.warn(
+          `[check-ins] promptEventId ${ownership.id} already resolved; check-in saved uncorrelated`,
+        );
+      }
+      return row;
+    });
+    return serializeCheckIn(created);
+  }
+
+  const created = await db.checkIn.create({ data });
   return serializeCheckIn(created);
+}
+
+/**
+ * Records that a reflection prompt was delivered to the user. Delivery is a
+ * lifecycle row — not a check-in — so a prompt the user never answers shows
+ * up in the denominator (delivered) without inventing an empty reflection.
+ */
+export async function deliverPromptEvent(
+  userId: string,
+  input: PromptEventCreateInput,
+): Promise<PromptEvent> {
+  const row = await getDb().reflectionPromptEvent.create({
+    data: { userId, type: input.type, refId: input.refId ?? null },
+  });
+  return serializePromptEvent(row);
+}
+
+/**
+ * Explicitly closes a delivered prompt with ANSWERED or SKIPPED (skip is the
+ * one-tap path; ANSWERED without a check-in link is also allowed — the
+ * client then sends the check-in separately with promptEventId for the
+ * linked case). Unknown or already-resolved prompts return 404. Ownership is
+ * enforced by the userId clause.
+ */
+export async function resolvePromptEvent(
+  userId: string,
+  id: string,
+  input: PromptEventResolveInput,
+): Promise<PromptEvent> {
+  const db = getDb();
+  const existing = await db.reflectionPromptEvent.findFirst({
+    where: { id, userId, resolvedAt: null },
+  });
+  if (!existing) {
+    const error = new Error("Prompt event not found") as Error & { status?: number };
+    error.status = 404;
+    throw error;
+  }
+  const row = await db.reflectionPromptEvent.update({
+    where: { id: existing.id },
+    data: { resolvedAt: new Date(), resolution: input.resolution },
+  });
+  return serializePromptEvent(row);
+}
+
+function serializePromptEvent(row: {
+  id: string;
+  type: string;
+  deliveredAt: Date;
+  resolvedAt: Date | null;
+  resolution: string | null;
+  refId: string | null;
+}): PromptEvent {
+  return {
+    id: row.id,
+    type: row.type as PromptEventType,
+    deliveredAt: row.deliveredAt.toISOString(),
+    resolvedAt: row.resolvedAt ? row.resolvedAt.toISOString() : null,
+    resolution: row.resolution as PromptEventResolution | null,
+    refId: row.refId,
+  };
 }
 
 /**
