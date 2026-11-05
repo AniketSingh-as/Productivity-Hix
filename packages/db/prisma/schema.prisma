@@ -51,8 +51,30 @@ model User {
   aiConversations          AIConversation[]
 
   preferences              UserPreference?
+  reflectionPromptEvents   ReflectionPromptEvent[]
 
   @@map("users")
+}
+
+/// Lifecycle record for a reflection prompt shown to the user: when it was
+/// delivered and how the user resolved it (answered a check-in that
+/// references it, or skipped). Deliberately NOT a check-in row — a skipped
+/// prompt counts against the denominator (honesty rule 1) without inventing
+/// an "empty" reflection. Resolution happens either explicitly via the
+/// resolve endpoint (skip) or atomically inside createCheckIn when the
+/// check-in carries promptEventId (answered).
+model ReflectionPromptEvent {
+  id          String    @id @default(cuid())
+  userId      String    @map("user_id")
+  type        String    @map("type")
+  deliveredAt DateTime  @default(now()) @map("delivered_at")
+  resolvedAt  DateTime? @map("resolved_at")
+  resolution  String?   @map("resolution")
+  refId       String?   @map("ref_id")
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, deliveredAt])
+  @@map("reflection_prompt_events")
 }
 
 model UserPreference {
