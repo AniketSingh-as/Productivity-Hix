@@ -73,6 +73,21 @@ export type CheckInAmendment = {
   createdAt: string;
 };
 
+/** Which reflection surface the prompt belongs to. */
+export type PromptEventType = "SESSION_DEBRIEF" | "PERIODIC" | "AWAY_REVIEW" | "EOD_ANCHOR";
+
+/** How a delivered prompt resolved: answered by a check-in, or skipped. */
+export type PromptEventResolution = "ANSWERED" | "SKIPPED";
+
+export type PromptEvent = {
+  id: string;
+  type: PromptEventType;
+  deliveredAt: string;
+  resolvedAt: string | null;
+  resolution: PromptEventResolution | null;
+  refId: string | null;
+};
+
 export type CheckInPatternCandidate = {
   reason: string;
   occurrences: number;

@@ -64,9 +64,32 @@ export const checkInCreateSchema = z.object({
   blocker: z.string().trim().max(500, "Blocker must be at most 500 characters").nullable().optional(),
   productive: z.boolean().nullable().optional(),
   outcome: z.string().trim().max(500, "Outcome must be at most 500 characters").nullable().optional(),
+  // Correlation with the delivered prompt row: when the check-in answers a
+  // specific prompt, sending its id lets the service resolve that prompt
+  // (ANSWERED) atomically in the same transaction as the check-in insert.
+  promptEventId: z.string().trim().min(1).max(64).nullable().optional(),
 });
 
 export type CheckInCreateInput = z.infer<typeof checkInCreateSchema>;
+
+/**
+ * Reflection prompt kinds (rule 6 + DR-5). Each maps to a reflection surface:
+ * a just-ended focus session debrief, the periodic engine prompt, an
+ * away/gap review, and the end-of-day anchor.
+ */
+export const promptEventCreateSchema = z.object({
+  type: z.enum(["SESSION_DEBRIEF", "PERIODIC", "AWAY_REVIEW", "EOD_ANCHOR"]),
+  refId: z.string().trim().min(1).max(200).nullable().optional(),
+});
+
+export type PromptEventCreateInput = z.infer<typeof promptEventCreateSchema>;
+
+/** Only the real lifecycle outcomes are recordable — nothing else here. */
+export const promptEventResolveSchema = z.object({
+  resolution: z.enum(["ANSWERED", "SKIPPED"]),
+});
+
+export type PromptEventResolveInput = z.infer<typeof promptEventResolveSchema>;
 
 /**
  * Amendment payload: content fields only, all optional.
