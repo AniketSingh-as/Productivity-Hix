@@ -183,8 +183,8 @@ model Task {
   title                  String
   description            String?
   status                 TaskStatus    @default(todo)
-  priority               String        @default("medium")
-  plannedDurationMinutes Int?          @default(30) @map("planned_duration_minutes")
+  priority               String
+  plannedDurationMinutes Int?          @map("planned_duration_minutes")
   plannedStart           DateTime?     @map("planned_start")
   dueAt                  DateTime?     @map("due_at")
   completedAt            DateTime?     @map("completed_at")
