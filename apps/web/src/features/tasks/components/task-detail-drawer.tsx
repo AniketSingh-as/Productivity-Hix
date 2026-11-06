@@ -115,10 +115,10 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [priority, setPriority] = useState<TaskPriority>("medium");
+  const [priority, setPriority] = useState<TaskPriority>("none");
   const [status, setStatus] = useState<TaskStatus>("todo");
-  const [plannedDuration, setPlannedDuration] = useState<number>(30);
-  const [durationInput, setDurationInput] = useState<string>("30");
+  const [plannedDuration, setPlannedDuration] = useState<number | null>(null);
+  const [durationInput, setDurationInput] = useState<string>("");
   const [goalId, setGoalId] = useState<string>("");
   const [dueDate, setDueDate] = useState<string>("");
   const [lastLoadedId, setLastLoadedId] = useState<string | null>(null);
@@ -127,9 +127,9 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
   const [baseline, setBaseline] = useState({
     title: "",
     description: "",
-    priority: "medium" as TaskPriority,
+    priority: "none" as TaskPriority,
     status: "todo" as TaskStatus,
-    plannedDuration: 30,
+    plannedDuration: null as number | null,
     goalId: "",
     dueDate: "",
   });
@@ -172,9 +172,9 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
       const initial = {
         title: task.title || "",
         description: task.description || "",
-        priority: task.priority || "medium",
+        priority: (task.priority || "none") as TaskPriority,
         status: task.status || "todo",
-        plannedDuration: task.plannedDurationMinutes || 30,
+        plannedDuration: task.plannedDurationMinutes ?? null,
         goalId: task.goalId || "",
         dueDate: parsedDueDate,
       };
@@ -183,7 +183,7 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
       setPriority(initial.priority);
       setStatus(initial.status);
       setPlannedDuration(initial.plannedDuration);
-      setDurationInput(String(initial.plannedDuration));
+      setDurationInput(initial.plannedDuration != null ? String(initial.plannedDuration) : "");
       setGoalId(initial.goalId);
       setDueDate(initial.dueDate);
       setBaseline(initial);
@@ -217,12 +217,12 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
         }
       };
       const detailDue = dueDateKey(taskDetail.dueAt) ?? "";
-      const detailPlanned = taskDetail.plannedDurationMinutes || 30;
+      const detailPlanned = taskDetail.plannedDurationMinutes ?? null;
       adopt("title", title, taskDetail.title || "", (v) => setTitle(String(v)));
       adopt("description", description, taskDetail.description || "", (v) =>
         setDescription(String(v)),
       );
-      adopt("priority", priority, taskDetail.priority || "medium", (v) =>
+      adopt("priority", priority, taskDetail.priority || "none", (v) =>
         setPriority(v as TaskPriority),
       );
       adopt("status", status, taskDetail.status || "todo", (v) =>
@@ -230,9 +230,12 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
       );
       adopt("goalId", goalId, taskDetail.goalId || "", (v) => setGoalId(String(v)));
       adopt("dueDate", dueDate, detailDue, (v) => setDueDate(String(v)));
-      if (plannedDuration === prev.plannedDuration && detailPlanned !== prev.plannedDuration) {
+      if (
+        plannedDuration === prev.plannedDuration &&
+        detailPlanned !== prev.plannedDuration
+      ) {
         setPlannedDuration(detailPlanned);
-        setDurationInput(String(detailPlanned));
+        setDurationInput(detailPlanned != null ? String(detailPlanned) : "");
         next.plannedDuration = detailPlanned;
         changed = true;
       }
@@ -258,8 +261,12 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
     return `${h}h ${m}m`;
   };
 
-  const varianceMinutes = actualMinutes - plannedDuration;
-  const remainingMinutes = Math.max(0, plannedDuration - actualMinutes);
+  // No estimate = no variance math (nothing to compare against), never a
+  // phantom positive/negative from an invented 30m baseline.
+  const varianceMinutes =
+    plannedDuration != null ? actualMinutes - plannedDuration : null;
+  const remainingMinutes =
+    plannedDuration != null ? Math.max(0, plannedDuration - actualMinutes) : null;
 
   const sessions = taskDetail?.sessions || [];
   const activeSession = sessions.find((s) => !s.endedAt);
@@ -317,13 +324,15 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
     const saveTitle = title.trim();
     const saveDesc = description.trim() || null;
     const saveGoalId = goalId ? goalId : null;
+    // Blank duration field clears the estimate — a user who deletes it meant
+    // "unknown", not 30m.
     const parsedDuration = parseInt(durationInput, 10);
-    const savePlannedDuration = Math.max(
-      1,
+    const savePlannedDuration =
       !isNaN(parsedDuration) && parsedDuration > 0
         ? parsedDuration
-        : plannedDuration || 30
-    );
+        : plannedDuration && plannedDuration > 0
+          ? plannedDuration
+          : null;
     const saveStatus = status;
     const savePriority = priority;
     const saveDueAt = dueDate ? new Date(`${dueDate}T23:59:59`).toISOString() : null;
@@ -695,7 +704,7 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
                 value={plannedDuration}
                 onChange={(mins) => {
                   setPlannedDuration(mins);
-                  setDurationInput(String(mins));
+                  setDurationInput(mins != null ? String(mins) : "");
                 }}
               />
             </div>
@@ -710,18 +719,22 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
                   {actualMinutes > 0 ? `${formatDuration(actualMinutes)} logged` : "0m logged"}
                 </span>
               </div>
+              <p className="text-[10px] text-text-muted">
+                Actuals: {formatDuration(actualMinutes)} so far — estimate changes don&apos;t rewrite them.
+              </p>
               <div className="px-3 py-2 rounded-lg bg-bg-card border border-border-subtle flex items-center justify-between text-xs font-mono">
                 <span className="text-text-primary font-medium">
-                  {formatDuration(actualMinutes)} / {formatDuration(plannedDuration)}
+                  {formatDuration(actualMinutes)}
+                  {plannedDuration != null ? ` / ${formatDuration(plannedDuration)}` : " — unestimated"}
                 </span>
-                {actualMinutes > 0 ? (
-                  varianceMinutes > 0 ? (
+                {plannedDuration == null ? null : actualMinutes > 0 ? (
+                  varianceMinutes! > 0 ? (
                     <span className="text-amber-500 font-sans text-[11px] font-medium">
-                      {formatDuration(varianceMinutes)} over target
+                      {formatDuration(varianceMinutes as number)} over target
                     </span>
-                  ) : remainingMinutes > 0 ? (
+                  ) : remainingMinutes! > 0 ? (
                     <span className="text-text-muted font-sans text-[11px]">
-                      {formatDuration(remainingMinutes)} remaining
+                      {formatDuration(remainingMinutes as number)} remaining
                     </span>
                   ) : (
                     <span className="text-text-muted font-sans text-[11px]">

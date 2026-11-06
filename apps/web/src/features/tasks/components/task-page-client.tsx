@@ -147,10 +147,17 @@ export function TaskPageClient() {
   // Legacy combined count (upcoming + unscheduled) for the tab badge.
   const backlogTotalCount = upcomingTasks.length + backlogTasks.length;
 
-  // Planned time for today's incomplete tasks
-  const todayPlannedMinutes = useMemo(() => {
-    return todayTodos.reduce((acc, t) => acc + (t.plannedDurationMinutes || 0), 0);
+  // Planned time for today's incomplete tasks — summed over ESTIMATED tasks
+  // only; unestimated ones surface as coverage, not as zero.
+  const todayPlannedStats = useMemo(() => {
+    const estimated = todayTodos.filter((t) => t.plannedDurationMinutes != null);
+    return {
+      total: estimated.reduce((acc, t) => acc + (t.plannedDurationMinutes as number), 0),
+      estimatedCount: estimated.length,
+      taskCount: todayTodos.length,
+    };
   }, [todayTodos]);
+  const todayPlannedMinutes = todayPlannedStats.total;
 
   // Actual focus recorded TODAY (session-occurrence day, all sessions).
   // Must NOT sum cumulative per-task totals: those include sessions from
@@ -251,7 +258,7 @@ export function TaskPageClient() {
               ? `${historyTotalTasksCount} tasks`
               : filterTab === "backlog"
               ? `${backlogTotalCount} tasks (${upcomingTasks.length} upcoming)`
-              : formatHoursMinutes(todayPlannedMinutes)}
+              : `${formatHoursMinutes(todayPlannedMinutes)} · ${todayPlannedStats.estimatedCount} of ${todayPlannedStats.taskCount} estimated`}
           </div>
         </div>
 

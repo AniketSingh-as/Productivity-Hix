@@ -66,7 +66,9 @@ export function TaskItem({ task, onSelect, isPrioritySection, onRescheduleToday 
 
   // Format actual duration from seconds
   const actualMinutes = Math.round((task.actualDurationSeconds || 0) / 60);
-  const plannedMinutes = task.plannedDurationMinutes || 0;
+  // null estimate shows its own state ("Unestimated") — a silent 0m/30m
+  // would fabricate an estimate the user never gave.
+  const plannedMinutes = task.plannedDurationMinutes ?? null;
 
   const formatDuration = (mins: number) => {
     const h = Math.floor(mins / 60);
@@ -200,9 +202,13 @@ export function TaskItem({ task, onSelect, isPrioritySection, onRescheduleToday 
         )}
 
         {/* Planned */}
-        {plannedMinutes > 0 && (
+        {plannedMinutes !== null ? (
           <span className="text-text-muted font-mono w-10 text-right text-xs">
             {formatDuration(plannedMinutes)}
+          </span>
+        ) : (
+          <span className="text-text-muted w-14 text-right text-[10px] italic" title="No estimate given yet">
+            Unestimated
           </span>
         )}
 

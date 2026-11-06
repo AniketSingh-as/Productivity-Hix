@@ -85,7 +85,7 @@ export function TodayView() {
   // Quick Add Task state
   const [isAddingTask, setIsAddingTask] = useState(false);
   const [newTaskTitle, setNewNewTaskTitle] = useState("");
-  const [newTaskDuration, setNewTaskDuration] = useState(30);
+  const [newTaskDuration, setNewTaskDuration] = useState<number | null>(null);
   const [newTaskGoalId, setNewTaskGoalId] = useState<string>("");
   const [newTaskDueDate, setNewTaskDueDate] = useState<string>("");
 
@@ -252,7 +252,13 @@ export function TodayView() {
   const nextUpTask = tasks.find((t) => t.status !== "done");
 
   const incompleteCount = tasks.filter((t) => t.status !== "done").length;
-  const plannedMinutesTotal = tasks.reduce((sum, t) => sum + (t.plannedDurationMinutes ?? 0), 0);
+  // Budget math over unknowns: only user-estimated tasks sum; the uncovered
+  // portion surfaces as "N of M estimated" instead of a fabricated total.
+  const estimatedTasks = tasks.filter((t) => t.plannedDurationMinutes != null);
+  const plannedMinutesTotal = estimatedTasks.reduce(
+    (sum, t) => sum + (t.plannedDurationMinutes as number),
+    0,
+  );
 
   // Shared Today task row (goal-grouped and independent lists render identically)
   const renderTodayTaskRow = (task: Task) => {
@@ -502,19 +508,18 @@ export function TodayView() {
     e.preventDefault();
     if (!newTaskTitle.trim()) return;
 
-    const finalDuration =
-      newTaskDuration && newTaskDuration > 0 ? newTaskDuration : 30;
-
+    // Blank estimate stays blank: the fast estimate is a guess the user
+    // stated, not a 30m default the picker invented (CS-4).
     const created = await createTask({
       title: newTaskTitle.trim(),
-      plannedDurationMinutes: finalDuration,
+      plannedDurationMinutes: newTaskDuration && newTaskDuration > 0 ? newTaskDuration : null,
       goalId: newTaskGoalId ? newTaskGoalId : null,
       productiveDate: targetDate,
       dueAt: newTaskDueDate ? new Date(`${newTaskDueDate}T23:59:59`).toISOString() : undefined,
     });
 
     setNewNewTaskTitle("");
-    setNewTaskDuration(30);
+    setNewTaskDuration(null);
     setIsAddingTask(false);
     queryClient.invalidateQueries({ queryKey: ["tasks"] });
     queryClient.invalidateQueries({ queryKey: ["plans"] });
@@ -774,7 +779,7 @@ export function TodayView() {
           Today&apos;s workload
           {incompleteCount > 0 && (
             <span className="normal-case font-normal tracking-normal">
-              {" "}· {incompleteCount} open{plannedMinutesTotal > 0 ? ` · ~${plannedMinutesTotal}m planned` : ""}
+              {" "}· {incompleteCount} open{plannedMinutesTotal > 0 ? ` · ~${plannedMinutesTotal}m planned · ${estimatedTasks.length} of ${incompleteCount} estimated` : incompleteCount > estimatedTasks.length ? ` · ${estimatedTasks.length} of ${incompleteCount} estimated` : ""}
             </span>
           )}
         </p>

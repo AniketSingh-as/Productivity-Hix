@@ -75,16 +75,17 @@ export function CurrentFocusCard({
   const [customTopic, setCustomTopic] = useState(
     focusTarget?.kind === "independent" ? focusTarget.topic : ""
   );
-  const [selectedDuration, setSelectedDuration] = useState<number>(25);
+  const [selectedDuration, setSelectedDuration] = useState<number | null>(null);
 
   // Keep the session-target picker aligned with the chosen target: a task
-  // target suggests the task's planned minutes; switching targets resets it.
+  // target suggests the task's planned minutes (null when the task has no
+  // estimate — open-ended target, not a silent 25m). Reset on target switch.
   // This is a visible input default, never a hidden persisted fallback.
   const targetIdentity =
     focusTarget?.kind === "task" ? `task:${focusTarget.taskId}` : "independent";
   useEffect(() => {
     if (focusTarget?.kind === "task" && focusTask) {
-      setSelectedDuration(focusTask.plannedDurationMinutes ?? 25);
+      setSelectedDuration(focusTask.plannedDurationMinutes ?? null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [targetIdentity]);
@@ -413,7 +414,7 @@ export function CurrentFocusCard({
             className="inline-flex items-center gap-1.5 rounded-md bg-text-primary hover:opacity-90 text-bg-default text-xs font-medium px-4 py-2 transition-opacity cursor-pointer shadow-xs"
           >
             <Play size={11} className="fill-current" />
-            <span>Start Focus ({selectedDuration}m)</span>
+            <span>{selectedDuration != null ? `Start Focus (${selectedDuration}m)` : "Start Focus"}</span>
           </button>
         </div>
       </div>

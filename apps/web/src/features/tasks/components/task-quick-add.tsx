@@ -20,8 +20,8 @@ export function TaskQuickAdd({ onSuccess }: TaskQuickAddProps) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [showNotes, setShowNotes] = useState(false);
-  const [priority, setPriority] = useState<TaskPriority>("medium");
-  const [plannedDurationMinutes, setPlannedDurationMinutes] = useState<number>(30);
+  const [priority, setPriority] = useState<TaskPriority>("none");
+  const [plannedDurationMinutes, setPlannedDurationMinutes] = useState<number | null>(null);
   const [goalId, setGoalId] = useState<string>("");
   const [scheduleMode, setScheduleMode] = useState<"today" | "tomorrow" | "custom">("today");
   const [dueDate, setDueDate] = useState<string>(() => resolveProductiveDay(new Date()));
@@ -41,7 +41,6 @@ export function TaskQuickAdd({ onSuccess }: TaskQuickAddProps) {
     const cleanTitle = title.trim();
     if (!cleanTitle) return;
 
-    const finalDuration = Math.max(1, plannedDurationMinutes || 30);
     const finalDueDate =
       scheduleMode === "today"
         ? todayStr
@@ -49,12 +48,13 @@ export function TaskQuickAdd({ onSuccess }: TaskQuickAddProps) {
         ? tomorrowStr
         : dueDate;
 
+    // Blank estimate/priority stays blank — no invented 30m/medium.
     createTaskMutation.mutate(
       {
         title: cleanTitle,
         description: description.trim() || null,
         priority,
-        plannedDurationMinutes: finalDuration,
+        plannedDurationMinutes,
         dueAt: finalDueDate ? new Date(`${finalDueDate}T23:59:59`).toISOString() : null,
         goalId: goalId ? goalId : null,
         productiveDate: finalDueDate || plan?.date || resolveProductiveDay(),
@@ -64,8 +64,8 @@ export function TaskQuickAdd({ onSuccess }: TaskQuickAddProps) {
           setTitle("");
           setDescription("");
           setShowNotes(false);
-          setPriority("medium");
-          setPlannedDurationMinutes(30);
+          setPriority("none");
+          setPlannedDurationMinutes(null);
           setGoalId("");
           setScheduleMode("today");
           setDueDate(todayStr);

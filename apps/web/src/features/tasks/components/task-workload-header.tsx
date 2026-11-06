@@ -11,10 +11,16 @@ interface TaskWorkloadHeaderProps {
 export function TaskWorkloadHeader({ tasks }: TaskWorkloadHeaderProps) {
   const currentDate = format(new Date(), "EEEE, MMMM d");
 
-  // Calculate planned time for incomplete tasks
-  const plannedMinutes = tasks
-    .filter((t) => t.status !== "done" && t.status !== "cancelled")
-    .reduce((acc, t) => acc + (t.plannedDurationMinutes || 0), 0);
+  // Planned time for incomplete tasks: sum only what the user estimated.
+  // Unestimated tasks don't silently count as 0 — the metric shows coverage.
+  const openTasks = tasks.filter((t) => t.status !== "done" && t.status !== "cancelled");
+  const estimatedTasks = openTasks.filter((t) => t.plannedDurationMinutes != null);
+  const plannedMinutes = estimatedTasks.reduce(
+    (acc, t) => acc + (t.plannedDurationMinutes as number),
+    0,
+  );
+  const estimatedCount = estimatedTasks.length;
+  const openCount = openTasks.length;
 
   // Calculate actual time recorded across all tasks
   const actualSeconds = tasks.reduce((acc, t) => acc + (t.actualDurationSeconds || 0), 0);
@@ -76,7 +82,9 @@ export function TaskWorkloadHeader({ tasks }: TaskWorkloadHeaderProps) {
             <span className="text-lg font-bold font-mono text-text-primary">
               {formatHoursMinutes(plannedMinutes)}
             </span>
-            <span className="text-[11px] text-text-muted">intended</span>
+            <span className="text-[11px] text-text-muted">
+              intended · {estimatedCount} of {openCount} estimated
+            </span>
           </div>
         </div>
 

@@ -4,8 +4,9 @@ import { useState, useRef, useEffect } from "react";
 import { Clock, ChevronDown, Check } from "lucide-react";
 
 export interface PlannedFocusPickerProps {
-  value: number; // in minutes
-  onChange: (minutes: number) => void;
+  /** Minutes; null = no estimate given (never coerced to a default). */
+  value: number | null;
+  onChange: (minutes: number | null) => void;
   disabled?: boolean;
   id?: string;
   className?: string;
@@ -22,8 +23,8 @@ export const DURATION_PRESETS: Array<{ label: string; value: number }> = [
   { label: "4h", value: 240 },
 ];
 
-export function formatPlannedDuration(mins: number): string {
-  if (!mins || mins <= 0) return "30m";
+export function formatPlannedDuration(mins: number | null | undefined): string {
+  if (!mins || mins <= 0) return "–";
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   if (h === 0) return `${m}m`;
@@ -40,7 +41,7 @@ export function PlannedFocusPicker({
 }: PlannedFocusPickerProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [unit, setUnit] = useState<"min" | "hr">("min");
-  const [customInput, setCustomInput] = useState<string>(String(value || 30));
+  const [customInput, setCustomInput] = useState<string>(value ? String(value) : "");
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -62,7 +63,7 @@ export function PlannedFocusPicker({
   // snaps the caret to the end and mangles multi-digit entry.
   useEffect(() => {
     if (document.activeElement === inputRef.current) return;
-    setCustomInput(minutesToUnitText(value || 30, unit));
+    setCustomInput(value ? minutesToUnitText(value, unit) : "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
 
@@ -93,17 +94,15 @@ export function PlannedFocusPicker({
 
   const commitCustomInput = () => {
     const minutes = unitTextToMinutes(customInput, unit);
-    if (minutes > 0) {
-      onChange(minutes);
-    }
-    setCustomInput(minutesToUnitText(value || 30, unit));
+    onChange(minutes > 0 ? minutes : null);
+    setCustomInput(minutes > 0 ? minutesToUnitText(minutes, unit) : "");
   };
 
   const handleToggleUnit = () => {
     const nextUnit = unit === "min" ? "hr" : "min";
     setUnit(nextUnit);
     const currentMinutes = unitTextToMinutes(customInput, unit);
-    setCustomInput(minutesToUnitText(currentMinutes > 0 ? currentMinutes : value || 30, nextUnit));
+    setCustomInput(currentMinutes > 0 ? minutesToUnitText(currentMinutes, nextUnit) : "");
   };
 
   const handleSelectPreset = (presetValue: number) => {
@@ -117,7 +116,13 @@ export function PlannedFocusPicker({
     setIsOpen(false);
   };
 
-  const isPresetSelected = DURATION_PRESETS.some((p) => p.value === value);
+  const handleClearEstimate = () => {
+    onChange(null);
+    setCustomInput("");
+    setIsOpen(false);
+  };
+
+  const isPresetSelected = value !== null && DURATION_PRESETS.some((p) => p.value === value);
 
   return (
     <div ref={containerRef} className={`relative inline-block text-left ${className}`}>
@@ -154,6 +159,23 @@ export function PlannedFocusPicker({
           <div className="text-[10px] font-semibold uppercase tracking-wider text-text-muted px-1.5 pb-2 font-mono border-b border-border-subtle/50 mb-2 flex items-center justify-between">
             <span>Planned focus</span>
             <span className="text-[10px] lowercase font-normal text-text-muted">presets</span>
+          </div>
+
+          {/* Honest unsetting: the user can retract the estimate explicitly
+              — blank stays available any time via the clear row. */}
+          <div className="grid grid-cols-1 gap-1 mb-2.5">
+            <button
+              type="button"
+              onClick={handleClearEstimate}
+              className={`flex items-center justify-between px-2.5 py-1.5 rounded-md text-xs font-mono transition-colors cursor-pointer text-left ${
+                value === null
+                  ? "bg-text-primary text-bg-default font-medium shadow-2xs"
+                  : "bg-bg-secondary/60 hover:bg-bg-secondary text-text-secondary hover:text-text-primary border border-border-subtle/50"
+              }`}
+            >
+              <span>No estimate</span>
+              {value === null && <Check size={11} className="shrink-0 stroke-[2.5]" />}
+            </button>
           </div>
 
           {/* Preset Buttons Grid */}
@@ -198,6 +220,8 @@ export function PlannedFocusPicker({
                   if (cleaned && cleaned !== ".") {
                     const minutes = unitTextToMinutes(cleaned, unit);
                     if (minutes > 0) onChange(minutes);
+                  } else {
+                    onChange(null);
                   }
                 }}
                 onKeyDown={(e) => {
@@ -229,7 +253,7 @@ export function PlannedFocusPicker({
             </button>
           </div>
 
-          {!isPresetSelected && value > 0 && (
+          {!isPresetSelected && value !== null && value > 0 && (
             <div className="mt-1.5 text-[10px] text-text-muted font-mono text-center">
               Active: {value} min ({formatPlannedDuration(value)})
             </div>
