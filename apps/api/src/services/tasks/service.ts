@@ -60,8 +60,11 @@ export function serializeTask(task: TaskWithSessionRows): Task {
     title: task.title,
     description: task.description,
     status: task.status,
-    priority: (task.priority as Task["priority"]) || "medium",
-    plannedDurationMinutes: task.plannedDurationMinutes ?? 30,
+    // Legacy rows and omitted sends both degrade to the honest "none" token;
+    // a user-said priority is preserved verbatim.
+    priority: (task.priority as Task["priority"]) || "none",
+    // Unknown is unknown: null renders as Unestimated, never a 30m invention.
+    plannedDurationMinutes: task.plannedDurationMinutes ?? null,
     plannedStart: task.plannedStart?.toISOString() ?? null,
     actualDurationSeconds,
     dueAt: task.dueAt?.toISOString() ?? null,
@@ -360,7 +363,7 @@ export async function createTask(
     description?: string | null;
     dueAt?: Date | null;
     priority?: "none" | "low" | "medium" | "high";
-    plannedDurationMinutes?: number;
+    plannedDurationMinutes?: number | null;
     plannedStart?: Date | null;
     goalId?: string | null;
     productiveDate?: string | null;
@@ -397,8 +400,8 @@ export async function createTask(
       description: input.description,
       dueAt: input.dueAt,
       plannedStart: input.plannedStart ?? null,
-      priority: input.priority ?? "medium",
-      plannedDurationMinutes: input.plannedDurationMinutes ?? 30,
+      priority: input.priority || "none",
+      plannedDurationMinutes: input.plannedDurationMinutes ?? null,
       goalId: input.goalId,
       productiveDate,
     },
@@ -425,7 +428,7 @@ export async function updateTask(
     dueAt?: Date | null;
     plannedStart?: Date | null;
     priority?: "none" | "low" | "medium" | "high";
-    plannedDurationMinutes?: number;
+    plannedDurationMinutes?: number | null;
     status?: "todo" | "in_progress" | "done" | "cancelled";
     goalId?: string | null;
     productiveDate?: string | null;

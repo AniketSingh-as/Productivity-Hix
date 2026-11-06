@@ -130,7 +130,9 @@ describe.skipIf(!hasDb)("pattern real-postgres integration", () => {
   it("detects a real same-task sustained change with full lineage", async () => {
     if (!dbReachable) return;
     const userId = await seedUser();
-    const task = await db.task.create({ data: { userId, title: "int-task" } });
+    const task = await db.task.create({
+      data: { userId, title: "int-task", priority: "none", plannedDurationMinutes: null },
+    });
     for (const day of ["2026-07-22", "2026-07-23", "2026-07-24"]) {
       await seedTaskSession(userId, task.id, day, 10);
     }
@@ -238,7 +240,9 @@ describe.skipIf(!hasDb)("pattern real-postgres integration", () => {
   it("partial publish failure rolls back: no findings visible, run FAILED", async () => {
     if (!dbReachable) return;
     const userId = await seedUser();
-    const task = await db.task.create({ data: { userId, title: "int-atomic" } });
+    const task = await db.task.create({
+      data: { userId, title: "int-atomic", priority: "none", plannedDurationMinutes: null },
+    });
     for (const day of ["2026-07-22", "2026-07-23", "2026-07-24"]) {
       await seedTaskSession(userId, task.id, day, 10);
     }

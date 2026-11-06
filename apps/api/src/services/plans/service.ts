@@ -136,7 +136,7 @@ export async function upsertPlan(
       outcome?: GoalOutcome | null;
       newTasks?: Array<string | {
         title: string;
-        plannedDurationMinutes?: number;
+        plannedDurationMinutes?: number | null;
         dueAt?: string | null;
         productiveDate?: string;
         priority?: string;
@@ -221,8 +221,8 @@ export async function upsertPlan(
               title: t,
               productiveDate: input.date,
               status: "todo" as const,
-              priority: "medium",
-              plannedDurationMinutes: 60, // Default 1 hour
+              priority: "none",
+              plannedDurationMinutes: null,
             };
           }
           return {
@@ -232,8 +232,8 @@ export async function upsertPlan(
             productiveDate: t.productiveDate || input.date,
             dueAt: t.dueAt ? new Date(t.dueAt) : null,
             status: "todo" as const,
-            priority: t.priority || "medium",
-            plannedDurationMinutes: t.plannedDurationMinutes ?? 60,
+            priority: t.priority || "none",
+            plannedDurationMinutes: t.plannedDurationMinutes ?? null,
           };
         }),
       });
