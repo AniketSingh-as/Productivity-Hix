@@ -52,5 +52,6 @@ test("dailyPlanUpsertSchema validates rich subtask objects with timer duration a
   const task2 = result.goals[0]?.newTasks?.[1] as any;
   assert.equal(task2.title, "Write unit tests");
   assert.equal(task2.plannedDurationMinutes, 45);
-  assert.equal(task2.priority, "medium"); // default
+  // No fabricated priority for an omission — absent stays absent.
+  assert.equal(task2.priority, undefined);
 });

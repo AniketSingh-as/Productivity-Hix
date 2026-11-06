@@ -6,10 +6,10 @@ export const goalOutcomeSchema = z
 
 export const goalSubTaskInputSchema = z.object({
   title: z.string().trim().min(1, "Task title is required"),
-  plannedDurationMinutes: z.number().int().min(5).max(720).optional().default(60),
+  plannedDurationMinutes: z.number().int().min(5).max(720).nullable().optional(),
   productiveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Productive date must be YYYY-MM-DD").optional(),
   dueAt: z.string().datetime().nullable().optional(),
-  priority: z.enum(["low", "medium", "high", "urgent"]).optional().default("medium"),
+  priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
 });
 
 export const goalInputSchema = z.object({

@@ -8,7 +8,8 @@ export type Task = {
   description: string | null;
   status: TaskStatus;
   priority: TaskPriority;
-  plannedDurationMinutes: number;
+  /** User-said estimate in minutes; null = unestimated (never 0/30/60). */
+  plannedDurationMinutes: number | null;
   plannedStart?: string | null;
   actualDurationSeconds?: number;
   dueAt: string | null;
