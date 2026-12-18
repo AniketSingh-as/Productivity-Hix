@@ -5,14 +5,8 @@ import {
   type TaskWithSessions,
   type TaskObservedActivityItem,
 } from "@repo/types";
-import {
-  normalizeAppName,
-  cleanWindowTitle,
-  inferSiteLabel,
-  normalizeRawActivityEvents,
-  normalizeIntervals,
-} from "@repo/analytics";
 import { getDb } from "../../lib/prisma";
+import { getTaskEvidence } from "../task-evidence/service";
 
 type TaskWithSessionRows = {
   id: string;
@@ -264,47 +258,19 @@ export async function getTaskObservedActivity(
     return [];
   }
 
-  const orClauses = sessionRanges.map((r) => ({
-    timestamp: {
-      gte: r.start,
-      lte: r.end,
-    },
-  }));
-
-  const activities = await db.normalizedActivity.findMany({
-    where: {
-      userId,
-      OR: orClauses,
-    },
-    select: {
-      id: true,
-      externalId: true,
-      timestamp: true,
-      source: true,
-      watcher: true,
-      duration: true,
-      data: true,
-    },
-    orderBy: { timestamp: "asc" },
-  });
-
-  if (activities.length === 0) {
+  const from = new Date(Math.min(...sessionRanges.map((r) => r.start.getTime())));
+  const to = new Date(Math.max(...sessionRanges.map((r) => r.end.getTime())));
+  if (to.getTime() <= from.getTime()) {
     return [];
   }
 
-  const canonical = normalizeRawActivityEvents(activities.map((a) => ({
-    id: a.id,
-    externalId: a.externalId,
-    timestamp: a.timestamp,
-    duration: a.duration,
-    source: a.source,
-    watcher: a.watcher,
-    data: a.data,
-  })));
+  // Slice C: clustering runs over ATTRIBUTED evidence blocks (the pure
+  // builder), never over raw timestamp-in-range telemetry. A block counts
+  // only when the builder attributed it to this task; conflicting or
+  // corrected-away signals stay in the evidence endpoint instead of leaking
+  // into these totals.
+  const { evidence } = await getTaskEvidence(userId, taskId, { from, to });
 
-  const normalized = normalizeIntervals(canonical);
-
-  // Group by { application, domain, title } across all switches
   interface ClusterItem {
     application: string;
     domain: string | null;
@@ -315,14 +281,18 @@ export async function getTaskObservedActivity(
   const clusterMap = new Map<string, ClusterItem>();
   let totalTrackedSeconds = 0;
 
-  for (const n of normalized) {
-    if (n.isAfk) continue;
-    const durSec = Math.max(0, Math.round(n.durationMs / 1000));
+  for (const block of evidence.blocks) {
+    if (block.coverage !== "OBSERVED" && block.coverage !== "OBSERVED_REPORTED") continue;
+    const observation = block.observation;
+    if (!observation || observation.isAfk) continue;
+    if (block.intention?.taskId !== taskId) continue;
+
+    const durSec = Math.max(0, Math.round(block.durationSeconds));
     if (durSec < 1) continue;
 
-    const displayApp = n.application;
-    const displayTitle = n.title || displayApp;
-    const domain = n.domain || null;
+    const displayApp = observation.application;
+    const displayTitle = observation.title || displayApp;
+    const domain = observation.domain || null;
 
     const key = `${displayApp}:::${domain ?? ""}:::${displayTitle}`;
     totalTrackedSeconds += durSec;
@@ -409,6 +379,9 @@ export async function createTask(
     }
   }
   if (!productiveDate) {
+    productiveDate = dueDateStr;
+  }
+  if (dueDateStr && productiveDate && productiveDate > dueDateStr) {
     productiveDate = dueDateStr;
   }
   if (dueDateStr && productiveDate && productiveDate > dueDateStr) {

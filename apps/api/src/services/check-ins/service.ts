@@ -68,7 +68,7 @@ const DEEPER_QUESTION_CATALOG: Record<
   },
 };
 
-function serializeCheckIn(row: {
+export function serializeCheckIn(row: {
   id: string;
   userId: string;
   workSessionId: string | null;

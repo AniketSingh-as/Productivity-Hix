@@ -45,6 +45,7 @@ import {
   formatSessionDuration,
   formatSessionDurationExact,
 } from "@features/sessions/lib/duration";
+import { TaskEvidenceSummary } from "./task-evidence-summary";
 import { FocusReflectionModal } from "./focus-reflection-modal";
 import { ConfirmDiscardModal } from "./confirm-discard-modal";
 import { PlannedFocusPicker } from "./planned-focus-picker";
@@ -1147,6 +1148,8 @@ export function TaskDetailDrawer({ task, onClose, mode = "overlay" }: TaskDetail
               )}
             </div>
           </details>
+
+          <TaskEvidenceSummary taskId={currentTask.id} sessions={sessions} />
 
           {/* SCHEDULE HISTORY DISCLOSURE */}
           {scheduleHistory.length > 0 && (

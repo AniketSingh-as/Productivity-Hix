@@ -1,3 +1,12 @@
+import {
+  attributionCorrectionCreateSchema,
+  attributionCorrectionListQuerySchema,
+} from "@repo/validation";
+import {
+  createCorrection,
+  listCorrections,
+} from "../services/attribution-corrections/service";
+
 import { Router } from "express";
 import { ZodError } from "zod";
 import {
@@ -272,6 +281,24 @@ attributionCorrectionsRouter.get("/gaps", async (request, response, next) => {
       take: 100,
     });
     response.json({ explanations });
+  } catch (error) {
+    next(error);
+  }
+});
+
+attributionCorrectionsRouter.get("/", async (request, response, next) => {
+  try {
+    const query = attributionCorrectionListQuerySchema.parse(request.query);
+    response.json(await listCorrections(userIdFrom(request), query));
+  } catch (error) {
+    next(error);
+  }
+});
+
+attributionCorrectionsRouter.post("/", async (request, response, next) => {
+  try {
+    const input = attributionCorrectionCreateSchema.parse(request.body);
+    response.status(201).json(await createCorrection(userIdFrom(request), input));
   } catch (error) {
     next(error);
   }
