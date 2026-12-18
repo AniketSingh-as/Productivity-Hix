@@ -1,49 +1,89 @@
+import { isProductionBuild, isWithinQuietWindow } from "../lib/env";
 import { activityEngine, type ActivityState } from "./activity-engine";
+import { reflectionEngine } from "./reflection-engine";
 import { showCheckInNotification } from "./notifications";
 
-const SCHEDULER_STORAGE_KEY = "productivehix_scheduler_state"; // For reading user settings
+const SCHEDULER_STORAGE_KEY = "productivehix_scheduler_state";
 const STORAGE_KEY = "productivehix_inactivity_engine_state";
 
 interface EngineState {
   lastActiveMs: number;
+  lastGapStartMs: number | null;
+  lastGapEndMs: number | null;
 }
 
+interface InactivityConfig {
+  devMode: boolean;
+  periodicRemindersEnabled: boolean;
+  sleepScheduleEnabled: boolean;
+  sleepStart: string;
+  sleepEnd: string;
+  timezone: string | null;
+  suppressCheckInsDuringFocus: boolean;
+}
+
+const DEFAULT_CONFIG: InactivityConfig = {
+  devMode: false,
+  periodicRemindersEnabled: false,
+  sleepScheduleEnabled: true,
+  sleepStart: "23:58",
+  sleepEnd: "08:00",
+  timezone: null,
+  suppressCheckInsDuringFocus: true,
+};
+
 export class InactivityEngine {
-  private state: EngineState = { lastActiveMs: Date.now() };
-  private config: any = {};
+  private state: EngineState = {
+    lastActiveMs: Date.now(),
+    lastGapStartMs: null,
+    lastGapEndMs: null,
+  };
+  private config: InactivityConfig = { ...DEFAULT_CONFIG };
   private loaded = false;
+  private readonly ready: Promise<void>;
   private isTriggering = false;
   private previousActivityState: ActivityState = "ACTIVE";
 
   constructor() {
-    this.init();
+    this.ready = this.init();
   }
 
   private async init() {
     await this.loadState();
-    
-    activityEngine.subscribe((state, dtMs, now) => {
-      this.handleTick(state, now);
+
+    activityEngine.subscribe((state, _dtMs, now) => {
+      void this.handleTick(state, now);
     });
+  }
+
+  private normalizeConfig(raw: Partial<InactivityConfig>): InactivityConfig {
+    return {
+      ...DEFAULT_CONFIG,
+      ...raw,
+      devMode: isProductionBuild() ? false : Boolean(raw.devMode),
+      sleepScheduleEnabled: raw.sleepScheduleEnabled ?? true,
+      sleepStart: raw.sleepStart || "23:58",
+      sleepEnd: raw.sleepEnd || "08:00",
+      timezone: raw.timezone ?? null,
+      suppressCheckInsDuringFocus: raw.suppressCheckInsDuringFocus ?? true,
+    };
   }
 
   private async loadState() {
     const data = await chrome.storage.local.get([STORAGE_KEY, SCHEDULER_STORAGE_KEY]);
     if (data[STORAGE_KEY]) {
-      this.state = { ...this.state, ...data[STORAGE_KEY] };
+      this.state = {
+        ...this.state,
+        ...(data[STORAGE_KEY] as Partial<EngineState>),
+      };
     }
-    
-    const defaults = {
-      devMode: true,
-      sleepScheduleEnabled: true,
-      sleepStart: "23:00",
-      sleepEnd: "07:00",
-      suppressCheckInsDuringFocus: true,
-    };
+
     if (data[SCHEDULER_STORAGE_KEY]) {
-      this.config = { ...defaults, ...data[SCHEDULER_STORAGE_KEY] };
+      this.config = this.normalizeConfig(
+        data[SCHEDULER_STORAGE_KEY] as Partial<InactivityConfig>,
+      );
     } else {
-      this.config = defaults;
+      this.config = this.normalizeConfig(DEFAULT_CONFIG);
     }
     this.loaded = true;
   }
@@ -53,101 +93,65 @@ export class InactivityEngine {
   }
 
   public async reloadConfig() {
+    await this.ready;
     const data = await chrome.storage.local.get(SCHEDULER_STORAGE_KEY);
     if (data[SCHEDULER_STORAGE_KEY]) {
-      this.config = { ...this.config, ...data[SCHEDULER_STORAGE_KEY] };
+      this.config = this.normalizeConfig({
+        ...this.config,
+        ...(data[SCHEDULER_STORAGE_KEY] as Partial<InactivityConfig>),
+      });
     }
+  }
+
+  public getPendingGapContext(): {
+    gapStart: string | null;
+    gapEnd: string | null;
+    durationMinutes: number | null;
+  } {
+    if (this.state.lastGapStartMs == null || this.state.lastGapEndMs == null) {
+      return { gapStart: null, gapEnd: null, durationMinutes: null };
+    }
+    const durationMinutes = Math.max(
+      1,
+      Math.round((this.state.lastGapEndMs - this.state.lastGapStartMs) / 60_000),
+    );
+    return {
+      gapStart: new Date(this.state.lastGapStartMs).toISOString(),
+      gapEnd: new Date(this.state.lastGapEndMs).toISOString(),
+      durationMinutes,
+    };
+  }
+
+  public async clearPendingGapContext() {
+    this.state.lastGapStartMs = null;
+    this.state.lastGapEndMs = null;
+    await this.saveState();
   }
 
   private isWithinSleepSchedule(nowMs: number): boolean {
     if (!this.config.sleepScheduleEnabled) return false;
-    try {
-      const now = new Date(nowMs);
-      const [startH, startM] = (this.config.sleepStart || "23:00").split(":").map(Number);
-      const [endH, endM] = (this.config.sleepEnd || "07:00").split(":").map(Number);
-      const currentMinutes = now.getHours() * 60 + now.getMinutes();
-      const startMinutes = (startH ?? 23) * 60 + (startM ?? 0);
-      const endMinutes = (endH ?? 7) * 60 + (endM ?? 0);
-
-      if (startMinutes <= endMinutes) {
-        return currentMinutes >= startMinutes && currentMinutes < endMinutes;
-      }
-      return currentMinutes >= startMinutes || currentMinutes < endMinutes;
-    } catch {
-      return false;
-    }
-  }
-
-  private lastApiFocusCheckMs = 0;
-  private cachedApiFocusResult = false;
-
-  public clearFocusCache() {
-    this.lastApiFocusCheckMs = 0;
-    this.cachedApiFocusResult = false;
-  }
-
-  private async isFocusSessionActive(allowApiFetch = true): Promise<boolean> {
-    try {
-      const { focusGuard } = await import("./focus-guard");
-      if (focusGuard.isSessionActive()) {
-        return true;
-      }
-    } catch {}
-
-    try {
-      if (typeof chrome !== "undefined" && chrome.storage?.local) {
-        const stored = await chrome.storage.local.get("productivehix_active_focus_session");
-        const s = stored["productivehix_active_focus_session"];
-        if (s && !s.endedAt) {
-          import("./focus-guard").then(({ focusGuard }) => {
-            if (!focusGuard.isSessionActive()) {
-              focusGuard.setSession(s);
-            }
-          }).catch(() => {});
-          return true;
-        }
-      }
-    } catch {}
-
-    const now = Date.now();
-    if (allowApiFetch && now - this.lastApiFocusCheckMs >= 3000) {
-      this.lastApiFocusCheckMs = now;
-      try {
-        const { apiClient } = await import("../api/client");
-        const session = await apiClient.getActiveSession();
-        if (session && !session.endedAt) {
-          this.cachedApiFocusResult = true;
-          const { focusGuard } = await import("./focus-guard");
-          focusGuard.setSession(session);
-          return true;
-        } else {
-          this.cachedApiFocusResult = false;
-        }
-      } catch {
-        this.cachedApiFocusResult = false;
-      }
-    }
-
-    return this.cachedApiFocusResult;
+    return isWithinQuietWindow(
+      nowMs,
+      this.config.sleepStart || "23:58",
+      this.config.sleepEnd || "08:00",
+      this.config.timezone,
+    );
   }
 
   public async handleWakeupGap(gapMs: number, now: number) {
-    if (!this.loaded) await this.loadState();
-    if (this.config.suppressCheckInsDuringFocus !== false) {
-      const focusActive = await this.isFocusSessionActive(true);
-      if (focusActive) {
-        console.log("[InactivityEngine] Suppressed wakeup gap review because focus session is active.");
-        this.state.lastActiveMs = now;
-        this.previousActivityState = "ACTIVE";
-        await this.saveState();
-        return;
-      }
+    await this.ready;
+    await this.reloadConfig();
+    if (await reflectionEngine.isFocusSessionActive()) {
+      this.state.lastActiveMs = now;
+      this.previousActivityState = "ACTIVE";
+      await this.saveState();
+      return;
     }
 
-    const thresholdMs = this.config.devMode ? 15000 : 15 * 60 * 1000;
+    const thresholdMs = this.config.devMode ? 15_000 : 15 * 60 * 1000;
     if (gapMs >= thresholdMs) {
-      console.log(`[InactivityEngine] Wake-up gap detected: ${gapMs}ms. Triggering away review.`);
-      await this.triggerAwayReviewNotification(gapMs);
+      const gapStartMs = this.state.lastActiveMs || now - gapMs;
+      await this.triggerAwayReviewNotification(gapStartMs, now);
     }
     this.state.lastActiveMs = now;
     this.previousActivityState = "ACTIVE";
@@ -158,28 +162,17 @@ export class InactivityEngine {
     if (!this.loaded) return;
 
     if (activityState === "ACTIVE") {
-      // Transition from IDLE to ACTIVE
       if (this.previousActivityState === "IDLE") {
         const gapMs = now - this.state.lastActiveMs;
-        const thresholdMs = this.config.devMode ? 15000 : 15 * 60 * 1000;
-        
+        const thresholdMs = this.config.devMode ? 15_000 : 15 * 60 * 1000;
+
         if (gapMs >= thresholdMs) {
-          if (this.config.suppressCheckInsDuringFocus !== false) {
-            const focusActive = await this.isFocusSessionActive(true);
-            if (focusActive) {
-              console.log("[InactivityEngine] Suppressed away review because focus session is active.");
-              this.state.lastActiveMs = now;
-              this.previousActivityState = activityState;
-              return;
-            }
-          }
-          console.log(`[InactivityEngine] Away review triggered for gap: ${gapMs}ms`);
-          await this.triggerAwayReviewNotification(gapMs);
+          await this.triggerAwayReviewNotification(this.state.lastActiveMs, now);
         }
       }
-      
+
       this.state.lastActiveMs = now;
-      if (now % 30000 < 1000) {
+      if (now % 30_000 < 1_000) {
         void this.saveState();
       }
     }
@@ -187,19 +180,24 @@ export class InactivityEngine {
     this.previousActivityState = activityState;
   }
 
-  private async triggerAwayReviewNotification(gapMs: number) {
+  private async triggerAwayReviewNotification(gapStartMs: number, gapEndMs: number) {
     if (this.isTriggering) return;
     this.isTriggering = true;
     try {
-      if (this.config.suppressCheckInsDuringFocus !== false) {
-        const focusActive = await this.isFocusSessionActive(true);
-        if (focusActive) {
-          console.log("[InactivityEngine] Blocked away review notification: focus session is active.");
-          return;
-        }
+      if (
+        !this.config.periodicRemindersEnabled ||
+        this.isWithinSleepSchedule(gapEndMs) ||
+        (await reflectionEngine.isFocusSessionActive())
+      ) {
+        return;
       }
 
-      const gapTotalMinutes = Math.max(1, Math.round(gapMs / (1000 * 60)));
+      const gapMs = Math.max(60_000, gapEndMs - gapStartMs);
+      this.state.lastGapStartMs = gapStartMs;
+      this.state.lastGapEndMs = gapEndMs;
+      await this.saveState();
+
+      const gapTotalMinutes = Math.max(1, Math.round(gapMs / 60_000));
       let timeStr: string;
       if (gapTotalMinutes >= 60) {
         const hours = (gapTotalMinutes / 60).toFixed(1).replace(/\.0$/, "");
@@ -212,7 +210,6 @@ export class InactivityEngine {
         isAwayReview: true,
         awayTimeStr: timeStr,
       });
-      
     } finally {
       this.isTriggering = false;
     }

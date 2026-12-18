@@ -1,260 +1,182 @@
 import { useState } from "react";
-import {
-  Bell,
-  CheckCircle2,
-  Clock,
-  Database,
-  Radio,
-  RefreshCw,
-  Zap,
-  ArrowLeft,
-  Monitor,
-  Activity,
-} from "lucide-react";
-import {
-  triggerCheckInNotification,
-  triggerSync,
-  type ExtensionStatus,
-} from "../api/client";
+import { ArrowLeft, Check, Copy, RefreshCw } from "lucide-react";
+import { type ExtensionStatus, triggerSync } from "../api/client";
+import { buildRedactedDiagnosticsText } from "./lib/today-selector";
 
-interface DiagnosticsViewProps {
-  status?: ExtensionStatus;
-  onBack?: () => void;
+export interface DiagnosticsViewProps {
+  status?: ExtensionStatus | null;
+  onBack: () => void;
   onRefresh: () => void;
 }
 
-function formatIso(iso?: string | null): string {
+function formatIsoShort(iso?: string | null): string {
   if (!iso) return "None";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "Unknown";
+  return date.toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function extractSafeHost(rawUrl?: string): string {
+  if (!rawUrl) return "Unconfigured";
   try {
-    const d = new Date(iso);
-    return `${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true })}`;
+    return new URL(rawUrl).host;
   } catch {
-    return iso;
+    return "Invalid origin";
   }
 }
 
 export function DiagnosticsView({ status, onBack, onRefresh }: DiagnosticsViewProps) {
-  const scheduler = status?.scheduler;
-  const [triggering, setTriggering] = useState(false);
   const [syncing, setSyncing] = useState(false);
-  const [triggerResult, setTriggerResult] = useState<string | null>(null);
+  const [syncNote, setSyncNote] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
 
-  const handleTestNotification = async () => {
-    setTriggering(true);
-    setTriggerResult(null);
-    try {
-      const res = await triggerCheckInNotification();
-      if (res.sent) {
-        setTriggerResult("Native notification dispatched!");
-      } else {
-        setTriggerResult("Failed to dispatch notification");
-      }
-    } catch (e: any) {
-      setTriggerResult(e.message || "Failed");
-    } finally {
-      setTriggering(false);
-      onRefresh();
-    }
-  };
-
-  const handleSyncNow = async () => {
+  const handleRetrySync = async () => {
     setSyncing(true);
+    setSyncNote(null);
     try {
-      await triggerSync();
+      const next = await triggerSync();
+      onRefresh();
+      if (next.lastError?.code) {
+        setSyncNote(`Sync ended with code ${next.lastError.code}`);
+      } else if (next.eventsQueued === 0) {
+        setSyncNote("Queue is up to date.");
+      } else {
+        setSyncNote(`${next.eventsQueued} records still queued.`);
+      }
+    } catch {
+      setSyncNote("Could not reach background worker for sync.");
     } finally {
       setSyncing(false);
-      onRefresh();
     }
   };
 
-  return (
-    <main className="content" style={{ gap: 10 }}>
-      {onBack && (
-        <button
-          type="button"
-          onClick={onBack}
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 4,
-            background: "transparent",
-            border: 0,
-            color: "var(--text-muted)",
-            fontSize: 11,
-            cursor: "pointer",
-            padding: "2px 0",
-            alignSelf: "flex-start",
-          }}
-        >
-          <ArrowLeft size={13} /> Back to More
-        </button>
-      )}
+  const handleCopyRedacted = async () => {
+    const text = buildRedactedDiagnosticsText(status);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setSyncNote("Clipboard permission denied.");
+    }
+  };
 
-      <div className="section-heading compact">
-        <div>
-          <span className="section-kicker">SYSTEM OBSERVABILITY</span>
-          <h1>Extension Diagnostics</h1>
+  const desktopStatus = status?.desktop?.connected
+    ? status.desktop.activityWatchRunning
+      ? "Connected (AW active)"
+      : "Connected (AW idle)"
+    : status?.desktop?.paired
+      ? "Paired · offline"
+      : "Not paired";
+
+  return (
+    <main className="content">
+      <div className="view-header">
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onBack}
+            aria-label="Back to More"
+          >
+            <ArrowLeft size={15} />
+          </button>
+          <div>
+            <h1 className="view-title">Diagnostics</h1>
+            <p className="view-subtitle">Connection &amp; upload receipts</p>
+          </div>
         </div>
-        <button className="icon-button" onClick={onRefresh} title="Refresh telemetry">
-          <RefreshCw size={13} />
-        </button>
       </div>
 
-      {/* COMPONENT STATUS */}
+      {syncNote ? (
+        <div className="banner" role="status">
+          <span>{syncNote}</span>
+        </div>
+      ) : null}
+
       <section className="diagnostics">
-        <span className="section-kicker">INFRASTRUCTURE HEALTH</span>
-
         <div className="diag-row">
-          <span className="diag-label">Extension Collector</span>
-          <span className={`status-pill ${status?.trackingPaused ? "warn" : "good"}`}>
-            ● {status?.trackingPaused ? "Paused" : "Active"}
+          <span className="diag-label">API host</span>
+          <span className="diag-value">
+            {extractSafeHost(status?.apiUrl)} ·{" "}
+            <strong style={{ color: status?.apiReachable ? "var(--success)" : "var(--danger)" }}>
+              {status?.apiReachable ? "Reachable" : "Offline"}
+            </strong>
           </span>
         </div>
 
         <div className="diag-row">
-          <span className="diag-label">Express API (Port 5000)</span>
-          <span className={`status-pill ${status?.apiReachable ? "good" : "bad"}`}>
-            ● {status?.apiReachable ? "Connected" : "Offline"}
+          <span className="diag-label">Account</span>
+          <span className="diag-value">
+            {status?.authenticated ? "Linked" : "Unpaired"}
           </span>
         </div>
 
         <div className="diag-row">
-          <span className="diag-label">Desktop Bridge Agent</span>
-          <span className={`status-pill ${status?.desktop?.connected ? "good" : "bad"}`}>
-            ● {status?.desktop?.connected ? "Connected" : "Not connected"}
+          <span className="diag-label">Queued records</span>
+          <span className="diag-value">{status?.eventsQueued ?? 0}</span>
+        </div>
+
+        <div className="diag-row">
+          <span className="diag-label">Last successful upload</span>
+          <span className="diag-value">
+            {status?.lastUpload
+              ? `${formatIsoShort(status.lastUpload.timestamp)} (${status.lastUpload.count})`
+              : "None yet"}
           </span>
         </div>
 
         <div className="diag-row">
-          <span className="diag-label">ActivityWatch Instance</span>
-          <span className={`status-pill ${status?.desktop?.activityWatchRunning ? "good" : "warn"}`}>
-            ● {status?.desktop?.activityWatchRunning ? "Running (127.0.0.1:5600)" : "Not running"}
+          <span className="diag-label">Last upload attempt</span>
+          <span className="diag-value">
+            {status?.lastAttempt
+              ? `${formatIsoShort(status.lastAttempt.timestamp)} · ${status.lastAttempt.status ?? "err"}`
+              : "None"}
           </span>
         </div>
 
         <div className="diag-row">
-          <span className="diag-label">Authentication</span>
-          <span className={`status-pill ${status?.authenticated ? "good" : "bad"}`}>
-            ● {status?.authenticated ? "Authenticated" : "Unpaired"}
+          <span className="diag-label">Last error</span>
+          <span className="diag-value">
+            {status?.lastError?.code ?? "None"}
           </span>
         </div>
 
         <div className="diag-row">
-          <span className="diag-label">Installation ID</span>
-          <span className="diag-value" title={status?.installationId}>
-            {status?.installationId ? `${status.installationId.slice(0, 18)}...` : "Loading..."}
-          </span>
+          <span className="diag-label">Desktop watcher</span>
+          <span className="diag-value">{desktopStatus}</span>
         </div>
       </section>
 
-      {/* DISAMBIGUATED EVENT ACCOUNTING */}
-      <section className="diagnostics">
-        <span className="section-kicker">TELEMETRY INGESTION METRICS</span>
-        <div className="diagnostic-grid three-col">
-          <div className="metric-card" style={{ padding: "8px 6px" }}>
-            <span style={{ fontSize: "8.5px", color: "var(--text-muted)" }}>CREATED</span>
-            <strong style={{ fontSize: "13px" }}>{status?.eventsCreated ?? 0}</strong>
-          </div>
-          <div className="metric-card" style={{ padding: "8px 6px" }}>
-            <span style={{ fontSize: "8.5px", color: "var(--text-muted)" }}>QUEUED</span>
-            <strong style={{ fontSize: "13px" }}>{status?.eventsQueued ?? status?.queueSize ?? 0}</strong>
-          </div>
-          <div className="metric-card" style={{ padding: "8px 6px" }}>
-            <span style={{ fontSize: "8.5px", color: "var(--text-muted)" }}>UPLOADED</span>
-            <strong style={{ fontSize: "13px" }}>{status?.eventsUploaded ?? 0}</strong>
-          </div>
-        </div>
-        <p style={{ fontSize: 9.5, color: "var(--text-muted)", margin: "4px 0 0", lineHeight: 1.3 }}>
-          * Created = unique events generated locally; Uploaded = unique events acknowledged by API server.
-        </p>
-
-        <div className="diag-row" style={{ marginTop: 8 }}>
-          <span className="diag-label">Last Observed Tab</span>
-          <span className="diag-value">
-            {status?.lastEvent?.domain ? `${status.lastEvent.domain} (${formatIso(status.lastEvent.timestamp)})` : "Waiting for tab"}
-          </span>
-        </div>
-
-        <div className="diag-row">
-          <span className="diag-label">Last Batch Upload</span>
-          <span className="diag-value">
-            {status?.lastUpload ? `${status.lastUpload.count} evts at ${formatIso(status.lastUpload.timestamp)}` : "None"}
-          </span>
-        </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        <button
+          type="button"
+          className="primary-button full"
+          onClick={() => void handleRetrySync()}
+          disabled={syncing}
+        >
+          <RefreshCw size={14} aria-hidden="true" />
+          <span>{syncing ? "Syncing..." : "Retry sync"}</span>
+        </button>
 
         <button
           type="button"
           className="secondary-button full"
-          onClick={handleSyncNow}
-          disabled={syncing || !status?.apiReachable}
+          onClick={() => void handleCopyRedacted()}
         >
-          <RefreshCw size={12} className={syncing ? "spin" : ""} /> {syncing ? "Syncing..." : "Flush Telemetry Queue"}
+          {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+          <span>{copied ? "Copied redacted details" : "Copy redacted details"}</span>
         </button>
-      </section>
+      </div>
 
-      {/* SCHEDULER & NOTIFICATION DIAGNOSTICS */}
-      <section className="diagnostics">
-        <span className="section-kicker">CHECK-IN SCHEDULER & NOTIFICATIONS</span>
-
-        <div className="diag-row">
-          <span className="diag-label">Eligibility Status</span>
-          <span className={`status-pill ${scheduler?.eligibility?.eligible ? "good" : "warn"}`}>
-            ● {scheduler?.eligibility?.eligible ? "Eligible" : "Not eligible"}
-          </span>
-        </div>
-
-        <div className="diag-row">
-          <span className="diag-label">Evaluation Reason</span>
-          <span className="diag-value" style={{ maxWidth: 190, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={scheduler?.eligibility?.reason}>
-            {scheduler?.eligibility?.reason || "Normal"}
-          </span>
-        </div>
-
-        <div className="diag-row">
-          <span className="diag-label">Active Time in Window</span>
-          <span className="diag-value">
-            {scheduler?.devMode
-              ? `${scheduler.activeSecondsInWindow}s / ${scheduler.devIntervalSeconds}s`
-              : `${Math.round((scheduler?.activeSecondsInWindow ?? 0) / 60)}m / 50m`}
-          </span>
-        </div>
-
-        <div className="diag-row">
-          <span className="diag-label">Last Notification Sent</span>
-          <span className="diag-value">{formatIso(scheduler?.lastNotificationSentAt)}</span>
-        </div>
-
-        <div className="diag-row">
-          <span className="diag-label">Last Notification Clicked</span>
-          <span className="diag-value">{formatIso(scheduler?.lastNotificationClickedAt)}</span>
-        </div>
-
-        <div className="diag-row">
-          <span className="diag-label">Last Check-In Completed</span>
-          <span className="diag-value">{formatIso(scheduler?.lastCompletedCheckIn)}</span>
-        </div>
-
-        <div className="diag-row">
-          <span className="diag-label">Cooldown Until</span>
-          <span className="diag-value">{formatIso(scheduler?.checkInCooldownUntil)}</span>
-        </div>
-
-        <div style={{ marginTop: 10 }}>
-          <button
-            type="button"
-            className="primary-button full"
-            onClick={handleTestNotification}
-            disabled={triggering}
-          >
-            <Zap size={12} /> {triggering ? "Dispatching..." : "Send Test Notification Now"}
-          </button>
-          {triggerResult && (
-            <div style={{ marginTop: 6, fontSize: 10, textAlign: "center", color: "var(--success)" }}>
-              {triggerResult}
-            </div>
-          )}
-        </div>
-      </section>
+      <p style={{ margin: 0, fontSize: 12, color: "var(--text-muted)" }}>
+        Copied diagnostics exclude personal URLs, window titles, installation IDs, and tokens.
+      </p>
     </main>
   );
 }

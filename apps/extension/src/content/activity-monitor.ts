@@ -1,52 +1,89 @@
 /**
  * Lightweight browser interaction collector for ProductiveHix.
  * Captures user presence/activity without capturing keystrokes, form data, or PII.
- * Emits throttled "browser-activity-signal" to the background script.
+ * Listeners attach ONLY when not in incognito and when recording is unpaused.
  */
 
 let lastEventTime = 0;
-const THROTTLE_MS = 2000; // Throttle to maximum 1 signal per 2 seconds per tab
+const THROTTLE_MS = 2000;
+let listenersAttached = false;
+const PASSIVE_OPTIONS: AddEventListenerOptions = { passive: true, capture: true };
+const EVENT_NAMES = [
+  "mousemove",
+  "mousedown",
+  "keydown",
+  "scroll",
+  "wheel",
+  "touchstart",
+] as const;
+
+function isIncognitoContext(): boolean {
+  try {
+    return Boolean(chrome.extension?.inIncognitoContext);
+  } catch {
+    return false;
+  }
+}
 
 function signalActivity() {
+  if (isIncognitoContext()) return;
   const now = Date.now();
   if (now - lastEventTime >= THROTTLE_MS) {
     lastEventTime = now;
-    
-    // Send a generic signal to the background script
     try {
-      chrome.runtime.sendMessage({
-        type: "browser-activity-signal",
-        timestamp: now
-      }).catch(() => {
-        // Ignored: Background script might be suspended or disconnected
-      });
-    } catch (e) {
-      // Ignored: Extension context invalidated (e.g. extension reloaded)
+      chrome.runtime
+        .sendMessage({
+          type: "browser-activity-signal",
+          timestamp: now,
+        })
+        .catch(() => {
+          // Background worker might be suspended or context invalidated
+        });
+    } catch {
+      // Extension context invalidated
     }
   }
 }
 
-// Attach lightweight listeners. Use passive listeners for performance.
-const options = { passive: true, capture: true };
+function attachActivityListeners() {
+  if (listenersAttached || isIncognitoContext()) return;
+  listenersAttached = true;
+  for (const name of EVENT_NAMES) {
+    window.addEventListener(name, signalActivity, PASSIVE_OPTIONS);
+  }
+  signalActivity();
+}
 
-window.addEventListener("mousemove", signalActivity, options);
-window.addEventListener("mousedown", signalActivity, options);
-window.addEventListener("keydown", signalActivity, options); // We DO NOT read the key, just the event itself
-window.addEventListener("scroll", signalActivity, options);
-window.addEventListener("wheel", signalActivity, options);
-window.addEventListener("touchstart", signalActivity, options);
+function detachActivityListeners() {
+  if (!listenersAttached) return;
+  listenersAttached = false;
+  for (const name of EVENT_NAMES) {
+    window.removeEventListener(name, signalActivity, PASSIVE_OPTIONS);
+  }
+}
 
-// Fire an initial signal on page load
-signalActivity();
+// Query background recording policy before wiring passive event listeners
+if (!isIncognitoContext()) {
+  try {
+    chrome.runtime
+      .sendMessage({ type: "get-recording-policy" })
+      .then((res: { trackingPaused?: boolean } | undefined) => {
+        if (!res?.trackingPaused) {
+          attachActivityListeners();
+        }
+      })
+      .catch(() => {
+        // Leave detached until worker wakes or explicitly unpaused
+      });
+  } catch {
+    // Extension context invalidated
+  }
+}
 
-// --------------------------------------------------------------------------
-// In-Page Reflection Modal (Loom / Grammarly Pattern)
-// Injects a floating popup widget directly on the active tab without new tabs/windows
-// --------------------------------------------------------------------------
+// In-page reflection modal (Loom / Grammarly overlay pattern)
 let modalHost: HTMLElement | null = null;
 
 function showReflectionModal(url: string) {
-  // If modal is already attached and present, do not create duplicate
   if (modalHost && document.contains(modalHost)) {
     return;
   }
@@ -56,18 +93,19 @@ function showReflectionModal(url: string) {
   host.style.position = "fixed";
   host.style.top = "14px";
   host.style.right = "16px";
-  host.style.width = "400px";
-  host.style.height = "600px";
+  host.style.width = "390px";
+  host.style.height = "580px";
   host.style.maxHeight = "calc(100vh - 28px)";
   host.style.maxWidth = "calc(100vw - 32px)";
   host.style.zIndex = "2147483647";
-  host.style.boxShadow = "0 20px 50px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 255, 255, 0.12)";
-  host.style.borderRadius = "14px";
+  host.style.boxShadow =
+    "0 20px 50px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.12)";
+  host.style.borderRadius = "12px";
   host.style.overflow = "hidden";
-  host.style.transition = "transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease";
-  host.style.transform = "translateY(-12px) scale(0.97)";
+  host.style.transition = "transform 0.18s ease, opacity 0.16s ease";
+  host.style.transform = "translateY(-8px)";
   host.style.opacity = "0";
-  host.style.background = "#09090b";
+  host.style.background = "#1C1D21";
 
   const shadow = host.attachShadow({ mode: "open" });
 
@@ -77,17 +115,15 @@ function showReflectionModal(url: string) {
   iframe.style.height = "100%";
   iframe.style.border = "none";
   iframe.style.display = "block";
-  iframe.style.background = "#09090b";
-  iframe.style.colorScheme = "dark";
+  iframe.style.background = "#1C1D21";
   shadow.appendChild(iframe);
 
   const container = document.body || document.documentElement;
   container.appendChild(host);
   modalHost = host;
 
-  // Smooth entrance
   requestAnimationFrame(() => {
-    host.style.transform = "translateY(0) scale(1)";
+    host.style.transform = "translateY(0)";
     host.style.opacity = "1";
   });
 }
@@ -99,23 +135,29 @@ function closeReflectionModal() {
   }
   const host = modalHost;
   modalHost = null;
-  host.style.transform = "translateY(-12px) scale(0.97)";
+  host.style.transform = "translateY(-8px)";
   host.style.opacity = "0";
   setTimeout(() => {
     host.remove();
-  }, 220);
+  }, 180);
 }
 
-// Listen for messages from background script
-chrome.runtime.onMessage.addListener((message: any) => {
-  if (message?.type === "SHOW_REFLECTION_MODAL" && message.url) {
-    showReflectionModal(message.url);
-  } else if (message?.type === "CLOSE_REFLECTION_MODAL") {
-    closeReflectionModal();
-  }
-});
+chrome.runtime.onMessage.addListener(
+  (message: { type?: string; url?: string; trackingPaused?: boolean }) => {
+    if (message?.type === "SHOW_REFLECTION_MODAL" && message.url) {
+      showReflectionModal(message.url);
+    } else if (message?.type === "CLOSE_REFLECTION_MODAL") {
+      closeReflectionModal();
+    } else if (message?.type === "PRODUCTIVEHIX_RECORDING_STATE") {
+      if (message.trackingPaused) {
+        detachActivityListeners();
+      } else {
+        attachActivityListeners();
+      }
+    }
+  },
+);
 
-// Listen for postMessage from the iframe (e.g. Done & Close or X clicked)
 window.addEventListener("message", (event) => {
   if (event.data?.type === "PRODUCTIVEHIX_CLOSE_MODAL") {
     closeReflectionModal();
@@ -129,11 +171,12 @@ window.addEventListener("message", (event) => {
       } else if (action === "end") {
         chrome.runtime.sendMessage({ type: "session:ended_local" }).catch(() => {});
       }
-    } catch {}
+    } catch {
+      // Ignored
+    }
   }
 });
 
-// Close modal on Escape
 window.addEventListener(
   "keydown",
   (e) => {
@@ -143,4 +186,3 @@ window.addEventListener(
   },
   { capture: true },
 );
-

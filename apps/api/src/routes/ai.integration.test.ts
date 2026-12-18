@@ -1,7 +1,8 @@
-import { describe, it, expect, afterEach, beforeAll } from "vitest";
+import { describe, it, expect, afterEach, beforeEach } from "vitest";
 import request from "supertest";
 import { AIRuntime, AIError, type AIProvider, type GenerateRequest } from "@repo/ai";
 import { createApp } from "../app";
+import { resetTestDb, setTestDb } from "../lib/prisma";
 import { setAIRuntimeForTest } from "../services/ai/runtime";
 
 // Ensure test environment
@@ -61,7 +62,12 @@ function appWithoutAI() {
 }
 
 describe("AI HTTP integration", () => {
+  beforeEach(() => {
+    setTestDb({} as never);
+  });
+
   afterEach(() => {
+    resetTestDb();
     setAIRuntimeForTest(undefined);
   });
 

@@ -1,7 +1,8 @@
 "use client";
 
-import { queryOptions, useQuery } from "@tanstack/react-query";
-import { getSessions, getActiveSession, getCheckInAmendments, getSessionsObserved } from "./client";
+import { keepPreviousData, queryOptions, useQuery } from "@tanstack/react-query";
+import { isAuthError } from "@shared/api/client";
+import { getSessions, getActiveSession, getCheckInAmendments, getSessionsObservedBatched } from "./client";
 import type { SessionListFilters } from "../types";
 
 export const sessionQueries = {
@@ -11,21 +12,27 @@ export const sessionQueries = {
     queryOptions({
       queryKey: [...sessionQueries.lists(), filters ?? {}] as const,
       queryFn: () => getSessions(filters),
-      staleTime: 5_000,
-      refetchInterval: 5_000,
+      placeholderData: keepPreviousData,
+      staleTime: 10_000,
+      refetchInterval: (query) => (isAuthError(query.state.error) ? false : 15_000),
     }),
   active: () =>
     queryOptions({
       queryKey: [...sessionQueries.all(), "active"] as const,
       queryFn: getActiveSession,
-      staleTime: 2_000,
-      refetchInterval: 3_000,
+      placeholderData: keepPreviousData,
+      staleTime: 5_000,
+      refetchInterval: (query) => {
+        if (isAuthError(query.state.error)) return false;
+        // Poll tighter only when an unended session is active; WS pushes session changes too.
+        return query.state.data && !query.state.data.endedAt ? 5_000 : 15_000;
+      },
     }),
   observed: (ids: string[]) => {
-    const key = [...ids].sort().join(",");
+    const key = Array.from(new Set(ids)).sort().join(",");
     return queryOptions({
       queryKey: [...sessionQueries.all(), "observed", key] as const,
-      queryFn: () => getSessionsObserved(ids),
+      queryFn: () => getSessionsObservedBatched(ids),
       enabled: ids.length > 0,
       staleTime: 60_000,
     });

@@ -3,6 +3,29 @@
 import { useEffect, useState, useRef } from "react";
 import { getBrowserDevUserId, getWebSocketBaseUrl } from "@shared/api/client";
 
+const SENSITIVE_TITLE_PATTERNS: RegExp[] = [
+  /incognito/i,
+  /inprivate/i,
+  /private browsing/i,
+  /\bpassword\b/i,
+  /\bpasswd\b/i,
+  /\botp\b/i,
+  /2fa/i,
+  /\bsecret\b/i,
+  /\btoken\b/i,
+  /banking/i,
+];
+
+function redactLiveTitle(raw: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (SENSITIVE_TITLE_PATTERNS.some((p) => p.test(trimmed))) {
+    return "Title hidden for privacy";
+  }
+  return trimmed;
+}
+
 export interface LiveTelemetryState {
   connected: boolean;
   activeApp: string | null;
@@ -23,7 +46,8 @@ export interface LiveTelemetryState {
   secondsAgo: number | null;
 }
 
-export function useLiveTelemetry() {
+export function useLiveTelemetry(options?: { trackSecondsAgo?: boolean }) {
+  const trackSecondsAgo = options?.trackSecondsAgo ?? true;
   const [state, setState] = useState<Omit<LiveTelemetryState, "secondsAgo">>({
     connected: false,
     activeApp: null,
@@ -39,8 +63,10 @@ export function useLiveTelemetry() {
   const [secondsAgo, setSecondsAgo] = useState<number | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const retryDelayRef = useRef<number>(3000);
 
   useEffect(() => {
+    if (!trackSecondsAgo || !state.lastSyncTime) return;
     const timer = setInterval(() => {
       if (state.lastSyncTime) {
         const diff = Math.floor((Date.now() - state.lastSyncTime.getTime()) / 1000);
@@ -48,14 +74,15 @@ export function useLiveTelemetry() {
       }
     }, 1000);
     return () => clearInterval(timer);
-  }, [state.lastSyncTime]);
+  }, [state.lastSyncTime, trackSecondsAgo]);
 
   useEffect(() => {
     let unmounted = false;
 
     function connect() {
       const wsUrl = getWebSocketBaseUrl();
-      const url = `${wsUrl}?userId=${encodeURIComponent(getBrowserDevUserId())}`;
+      const devUserId = getBrowserDevUserId();
+      const url = devUserId ? `${wsUrl}?userId=${encodeURIComponent(devUserId)}` : wsUrl;
 
       try {
         const ws = new WebSocket(url);
@@ -63,6 +90,7 @@ export function useLiveTelemetry() {
 
         ws.onopen = () => {
           if (unmounted) return;
+          retryDelayRef.current = 3000;
           setState((prev) => ({ ...prev, connected: true }));
         };
 
@@ -70,22 +98,58 @@ export function useLiveTelemetry() {
           if (unmounted) return;
           try {
             const msg = JSON.parse(event.data);
-            if (msg.type === "telemetry_event" && msg.event) {
+            if ((msg.type === "telemetry:event" || msg.type === "telemetry_event") && msg.event) {
               const ev = msg.event;
-              const source = ev.source || (ev.data?.url ? "browser" : "desktop");
-              const isBrowser = source === "browser" || Boolean(ev.data?.url);
+              const d = ev.data || {};
+              const urlOrSanitized = d.sanitizedUrl || d.url || "";
+              const isIdleEnvelope =
+                ev.eventType === "browser_idle" ||
+                ev.eventType === "afk" ||
+                (d.domain === "browser" && typeof d.idleState === "string");
+
+              const computedAfk =
+                d.idleState === "idle" ||
+                d.status === "afk" ||
+                d.state === "afk" ||
+                d.isAfk === true;
+
+              if (isIdleEnvelope) {
+                setState((prev) => ({
+                  ...prev,
+                  connected: true,
+                  isAfk: computedAfk,
+                  lastSyncTime: new Date(),
+                }));
+                return;
+              }
+
+              const source =
+                ev.source || (urlOrSanitized || d.domain ? "browser" : "desktop");
+              const isBrowser =
+                source === "browser" ||
+                source === "extension" ||
+                Boolean(urlOrSanitized || (d.domain && d.domain !== "browser"));
+              const resolvedApp = d.application || d.app || d.appName || null;
+              const rawTitle = d.pageTitle || d.windowTitle || d.title || null;
+              const resolvedTitle = redactLiveTitle(rawTitle);
+              const rawDomain =
+                d.domain && d.domain !== "browser"
+                  ? d.domain
+                  : urlOrSanitized
+                    ? extractDomain(urlOrSanitized)
+                    : null;
 
               setState((prev) => {
                 const recent = [
                   {
-                    id: ev.id || `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                    id: ev.eventId || ev.id || `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                     source,
                     type: isBrowser ? "url" : "app",
                     title: isBrowser
-                      ? ev.data?.title || ev.data?.url || "Web Activity"
-                      : ev.data?.app || ev.data?.title || "App Activity",
+                      ? resolvedTitle || rawDomain || "Browser tab"
+                      : resolvedApp || resolvedTitle || "Application",
                     timestamp: ev.timestamp || new Date().toISOString(),
-                    raw: ev.data,
+                    raw: undefined,
                   },
                   ...prev.recentEvents.slice(0, 19),
                 ];
@@ -93,13 +157,13 @@ export function useLiveTelemetry() {
                 return {
                   ...prev,
                   connected: true,
-                  activeApp: !isBrowser ? (ev.data?.app ?? prev.activeApp) : prev.activeApp,
-                  windowTitle: !isBrowser ? (ev.data?.title ?? prev.windowTitle) : prev.windowTitle,
-                  activeDomain: isBrowser
-                    ? (ev.data?.url ? extractDomain(ev.data.url) : prev.activeDomain)
-                    : prev.activeDomain,
-                  activeTabTitle: isBrowser ? (ev.data?.title ?? prev.activeTabTitle) : prev.activeTabTitle,
-                  isAfk: ev.data?.status === "afk" || ev.data?.isAfk === true,
+                  activeApp: !isBrowser ? (resolvedApp ?? prev.activeApp) : prev.activeApp,
+                  windowTitle: !isBrowser ? (resolvedTitle ?? prev.windowTitle) : prev.windowTitle,
+                  activeDomain: isBrowser ? (rawDomain ?? prev.activeDomain) : prev.activeDomain,
+                  activeTabTitle: isBrowser
+                    ? (resolvedTitle ?? prev.activeTabTitle)
+                    : prev.activeTabTitle,
+                  isAfk: computedAfk,
                   lastSyncTime: new Date(),
                   eventCount: prev.eventCount + 1,
                   recentEvents: recent,
@@ -111,18 +175,25 @@ export function useLiveTelemetry() {
           } catch {}
         };
 
-        ws.onclose = () => {
+        ws.onclose = (ev) => {
           if (unmounted) return;
           setState((prev) => ({ ...prev, connected: false }));
-          reconnectTimeoutRef.current = setTimeout(connect, 3000);
+          if (ev.code === 1008) return;
+          const delay = retryDelayRef.current;
+          retryDelayRef.current = Math.min(30_000, delay * 2);
+          reconnectTimeoutRef.current = setTimeout(connect, delay);
         };
 
         ws.onerror = () => {
-          ws.close();
+          try {
+            ws.close();
+          } catch {}
         };
       } catch {
         if (!unmounted) {
-          reconnectTimeoutRef.current = setTimeout(connect, 3000);
+          const delay = retryDelayRef.current;
+          retryDelayRef.current = Math.min(30_000, delay * 2);
+          reconnectTimeoutRef.current = setTimeout(connect, delay);
         }
       }
     }

@@ -1,478 +1,971 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
+import type { UserActivityRule } from "@features/settings/types";
+import { useActivityOverrides, useActivityRules } from "@features/settings/api/queries";
 import {
-  Sliders,
+  useDeleteActivityOverride,
+  useDeleteActivityRule,
+  useUpdateActivityRule,
+} from "@features/settings/api/mutations";
+import {
+  ArrowLeft,
+  ChevronRight,
+  MoreHorizontal,
   Plus,
-  Trash2,
-  Tag,
-  Globe,
-  Code,
-  FileText,
-  MessageSquare,
-  Briefcase,
-  PlaySquare,
-  Gamepad2,
-  Terminal,
-  HelpCircle,
-  Coffee,
-  AlertCircle,
-  CheckCircle2,
-  XCircle,
-  Layers,
-  History,
-  Sparkles,
+  Search,
 } from "lucide-react";
 import {
-  useActivityRules,
-  useUpdateActivityRule,
-  useDeleteActivityRule,
-  useActivityOverrides,
-  useDeleteActivityOverride,
-  type UserActivityRule,
-  type UserActivityOverride,
-} from "@features/settings";
+  useSystemCatalog,
+  useToggleCatalogRuleException,
+} from "../api/queries";
+import {
+  RULE_TESTER_EXAMPLES,
+  evaluateRuleExplorerCase,
+  type RuleTesterObservation,
+} from "../lib/rule-tester";
 import { CreateRuleModal } from "./create-rule-modal";
-import { EmptyState, LoadingState } from "@shared/components/primitives";
-
-// Harmonized category visual metadata matching Linear design & app theme
-export const CATEGORY_METADATA: Record<
-  string,
-  {
-    label: string;
-    description: string;
-    icon: typeof Code;
-    color: string;
-    dot: string;
-    badge: string;
-  }
-> = {
-  development: {
-    label: "Development",
-    description: "Code editors, IDEs, terminals, Git, debuggers & code reviews",
-    icon: Code,
-    color: "text-accent-default",
-    dot: "bg-accent-default",
-    badge: "bg-accent-subtle text-accent-default border-accent-default/30",
-  },
-  reading_research: {
-    label: "Reading & Research",
-    description: "Documentation, technical specs, search engines & whitepapers",
-    icon: Globe,
-    color: "text-sky-400",
-    dot: "bg-sky-400",
-    badge: "bg-sky-500/10 text-sky-400 border-sky-500/20",
-  },
-  writing_documentation: {
-    label: "Writing & Docs",
-    description: "Markdown, notes, Notion, Obsidian, requirements & articles",
-    icon: FileText,
-    color: "text-indigo-400",
-    dot: "bg-indigo-400",
-    badge: "bg-indigo-500/10 text-indigo-400 border-indigo-500/20",
-  },
-  communication: {
-    label: "Communication",
-    description: "Slack, Discord, Microsoft Teams, Email, Zoom & meetings",
-    icon: MessageSquare,
-    color: "text-purple-400",
-    dot: "bg-purple-400",
-    badge: "bg-purple-500/10 text-purple-400 border-purple-500/20",
-  },
-  administration: {
-    label: "Administration",
-    description: "Account settings, system preferences, billing & project management",
-    icon: Briefcase,
-    color: "text-amber-400",
-    dot: "bg-amber-400",
-    badge: "bg-amber-500/10 text-amber-400 border-amber-500/20",
-  },
-  media_consumption: {
-    label: "Media",
-    description: "YouTube, podcasts, music, video streaming & social feeds",
-    icon: PlaySquare,
-    color: "text-rose-400",
-    dot: "bg-rose-400",
-    badge: "bg-rose-500/10 text-rose-400 border-rose-500/20",
-  },
-  gaming: {
-    label: "Gaming",
-    description: "Steam, video games, emulators & gaming launchers",
-    icon: Gamepad2,
-    color: "text-fuchsia-400",
-    dot: "bg-fuchsia-400",
-    badge: "bg-fuchsia-500/10 text-fuchsia-400 border-fuchsia-500/20",
-  },
-  idle_away: {
-    label: "Away (Idle)",
-    description: "Machine lock, AFK detection, suspension & system screensaver",
-    icon: Coffee,
-    color: "text-zinc-400",
-    dot: "bg-zinc-400",
-    badge: "bg-zinc-500/10 text-zinc-400 border-zinc-500/20",
-  },
-  system_maintenance: {
-    label: "System",
-    description: "OS updates, package management, backups & diagnostics",
-    icon: Terminal,
-    color: "text-slate-400",
-    dot: "bg-slate-400",
-    badge: "bg-slate-500/10 text-slate-400 border-slate-500/20",
-  },
-  unknown: {
-    label: "Unknown (Uncategorized)",
-    description: "Fallback state when no pattern rule matches observed telemetry",
-    icon: HelpCircle,
-    color: "text-zinc-400",
-    dot: "bg-zinc-500",
-    badge: "bg-zinc-800/80 text-zinc-400 border-zinc-700/50",
-  },
-};
+import type { RuleDraftFromBlock } from "./timeline-drawer";
+import {
+  ACTIVITY_TYPE_LABELS,
+  MODALITY_ORDER,
+  formatClockTime,
+  getModalityMeta,
+} from "./timeline-theme";
 
 interface CategoriesRulesManagerProps {
   onRuleChanged?: () => void;
+  externalCreateOpen?: boolean;
+  externalDraft?: RuleDraftFromBlock | null;
+  onCloseExternalCreate?: () => void;
 }
 
-export function CategoriesRulesManager({ onRuleChanged }: CategoriesRulesManagerProps) {
-  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-  const [targetCategoryForNewRule, setTargetCategoryForNewRule] = useState<string | null>(null);
+const STARTER_EXAMPLES: Array<{ label: string; draft: RuleDraftFromBlock }> = [
+  {
+    label: "Editor projects",
+    draft: {
+      name: "VS Code repository work",
+      conditions: [
+        { field: "application", operator: "equals", value: "Code" },
+        { field: "title", operator: "contains", value: "ProductiveHix" },
+      ],
+      assignedModality: "development",
+      assignedActivityType: "coding",
+      assignedContext: "ProductiveHix",
+    },
+  },
+  {
+    label: "Course videos",
+    draft: {
+      name: "Technical course lectures",
+      conditions: [
+        { field: "domain", operator: "equals", value: "youtube.com" },
+        { field: "title", operator: "contains", value: "tutorial" },
+      ],
+      assignedModality: "reading_research",
+      assignedActivityType: "tutorial",
+      assignedContext: "Course video",
+    },
+  },
+  {
+    label: "ChatGPT research",
+    draft: {
+      name: "ChatGPT coding & research",
+      conditions: [{ field: "domain", operator: "equals", value: "chatgpt.com" }],
+      assignedModality: "reading_research",
+      assignedActivityType: "research",
+      assignedContext: "ChatGPT",
+    },
+  },
+  {
+    label: "Team meetings",
+    draft: {
+      name: "Team standups & calls",
+      conditions: [{ field: "domain", operator: "equals", value: "meet.google.com" }],
+      assignedModality: "communication",
+      assignedActivityType: "meeting",
+      assignedContext: "Team meeting",
+    },
+  },
+];
 
-  const { data: rulesData, isLoading: isRulesLoading, refetch: refetchRules } = useActivityRules();
-  const { data: overridesData, isLoading: isOverridesLoading, refetch: refetchOverrides } =
-    useActivityOverrides();
+function summarizeRuleConditions(rule: UserActivityRule): string {
+  if (Array.isArray(rule.conditionJson) && rule.conditionJson.length > 0) {
+    return rule.conditionJson
+      .map((c) => {
+        const fieldLabel =
+          c.field === "domain"
+            ? "Domain"
+            : c.field === "url"
+              ? "URL"
+              : c.field === "path"
+                ? "Path"
+                : c.field === "application"
+                  ? "App"
+                  : "Title";
+        const opLabel =
+          c.operator === "equals"
+            ? "is"
+            : c.operator === "startsWith"
+              ? "starts with"
+              : c.operator === "regex"
+                ? "matches"
+                : "contains";
+        return `${fieldLabel} ${opLabel} ${c.value}`;
+      })
+      .join(" and ");
+  }
 
-  const updateRuleMutation = useUpdateActivityRule();
-  const deleteRuleMutation = useDeleteActivityRule();
-  const deleteOverrideMutation = useDeleteActivityOverride();
+  const parts: string[] = [];
+  if (rule.domainPattern) parts.push(`Domain matches ${rule.domainPattern}`);
+  if (rule.applicationPattern) parts.push(`App matches ${rule.applicationPattern}`);
+  if (rule.urlPattern) parts.push(`URL matches ${rule.urlPattern}`);
+  if (rule.titlePattern) parts.push(`Title matches ${rule.titlePattern}`);
+  return parts.join(" and ") || "Custom pattern";
+}
 
-  const rules: UserActivityRule[] = rulesData?.rules ?? [];
-  const overrides: UserActivityOverride[] = overridesData?.overrides ?? [];
+export function CategoriesRulesManager({
+  onRuleChanged,
+  externalCreateOpen = false,
+  externalDraft = null,
+  onCloseExternalCreate,
+}: CategoriesRulesManagerProps) {
+  const [subView, setSubView] = useState<"overview" | "catalog" | "corrections">("overview");
+  const [catalogSearch, setCatalogSearch] = useState("");
+  const [catalogFamily, setCatalogFamily] = useState<string>("all");
+  const [catalogSource, setCatalogSource] = useState<"all" | "host" | "app">("all");
+  const [expandedCatalogId, setExpandedCatalogId] = useState<string | null>(null);
 
-  // Count active rules assigned to each modality
-  const ruleCountsByModality = React.useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const r of rules) {
-      if (r.assignedModality) {
-        counts[r.assignedModality] = (counts[r.assignedModality] ?? 0) + 1;
-      }
-    }
-    return counts;
-  }, [rules]);
+  // Rule Tester state ("Which rule would apply?")
+  const [exampleIdx, setExampleIdx] = useState<number>(2);
+  const [testerObs, setTesterObs] = useState<RuleTesterObservation>(
+    () => RULE_TESTER_EXAMPLES[2]!.obs,
+  );
 
-  const handleToggleRule = async (rule: UserActivityRule) => {
+  // Modal + Overflow menu state
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingRule, setEditingRule] = useState<UserActivityRule | null>(null);
+  const [duplicateMode, setDuplicateMode] = useState(false);
+  const [modalDraft, setModalDraft] = useState<RuleDraftFromBlock | null>(null);
+  const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const rulesQuery = useActivityRules();
+  const overridesQuery = useActivityOverrides();
+  const updateRule = useUpdateActivityRule();
+  const deleteRule = useDeleteActivityRule();
+  const deleteOverride = useDeleteActivityOverride();
+  const catalogQuery = useSystemCatalog(catalogSearch, catalogFamily);
+  const toggleCatalog = useToggleCatalogRuleException();
+
+  const personalRules = useMemo(() => {
+    const raw = rulesQuery.data?.rules ?? [];
+    return [...raw].sort((a, b) => a.priority - b.priority || a.name.localeCompare(b.name));
+  }, [rulesQuery.data?.rules]);
+
+  const manualCorrections = useMemo(
+    () => (overridesQuery.data?.overrides ?? []).filter((ov) => !ov.associatedTaskId),
+    [overridesQuery.data?.overrides],
+  );
+
+  const fullCatalogEntries = useMemo(
+    () => catalogQuery.data?.entries ?? [],
+    [catalogQuery.data?.entries],
+  );
+
+  const filteredCatalogEntries = useMemo(() => {
+    return fullCatalogEntries.filter((entry) => {
+      if (catalogSource !== "all" && entry.field !== catalogSource) return false;
+      return true;
+    });
+  }, [fullCatalogEntries, catalogSource]);
+
+  const uniqueCatalogIdentifiers = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of filteredCatalogEntries) set.add(`${r.field}:${r.value}`);
+    return set.size;
+  }, [filteredCatalogEntries]);
+
+  const testerResult = useMemo(
+    () =>
+      evaluateRuleExplorerCase({
+        observation: testerObs,
+        personalRules,
+        catalogEntries: fullCatalogEntries,
+      }),
+    [testerObs, personalRules, fullCatalogEntries],
+  );
+
+  const handleBumpPriority = async (rule: UserActivityRule, delta: number) => {
+    setActionError(null);
+    setMenuOpenId(null);
+    const nextPriority = Math.max(0, Math.min(100000, rule.priority + delta));
     try {
-      await updateRuleMutation.mutateAsync({
-        id: rule.id,
-        data: { isEnabled: !rule.isEnabled },
-      });
+      await updateRule.mutateAsync({ id: rule.id, data: { priority: nextPriority } });
       onRuleChanged?.();
     } catch (err) {
-      console.error("Failed to toggle rule:", err);
+      setActionError(err instanceof Error ? err.message : "Failed to update priority");
     }
   };
 
-  const handleDeleteRule = async (ruleId: string) => {
+  const handleToggleEnabled = async (rule: UserActivityRule) => {
+    setActionError(null);
     try {
-      await deleteRuleMutation.mutateAsync(ruleId);
+      await updateRule.mutateAsync({ id: rule.id, data: { isEnabled: !rule.isEnabled } });
       onRuleChanged?.();
     } catch (err) {
-      console.error("Failed to delete rule:", err);
+      setActionError(err instanceof Error ? err.message : "Failed to toggle rule");
     }
   };
 
-  const handleDeleteOverride = async (overrideId: string) => {
+  const handleDelete = async (rule: UserActivityRule) => {
+    setActionError(null);
+    setMenuOpenId(null);
     try {
-      await deleteOverrideMutation.mutateAsync(overrideId);
+      await deleteRule.mutateAsync(rule.id);
       onRuleChanged?.();
     } catch (err) {
-      console.error("Failed to delete override:", err);
+      setActionError(err instanceof Error ? err.message : "Failed to delete rule");
     }
+  };
+
+  const handleCatalogToggle = async (catalogRuleId: string, currentlyDisabled: boolean) => {
+    setActionError(null);
+    try {
+      await toggleCatalog.mutateAsync({ catalogRuleId, disabled: !currentlyDisabled });
+      onRuleChanged?.();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to update catalog exception");
+    }
+  };
+
+  const effectiveModalOpen = modalOpen || externalCreateOpen;
+  const effectiveDraft = modalOpen ? modalDraft : externalDraft;
+
+  const closeModal = () => {
+    setModalOpen(false);
+    setEditingRule(null);
+    setDuplicateMode(false);
+    setModalDraft(null);
+    onCloseExternalCreate?.();
   };
 
   return (
-    <div className="space-y-6">
-      {/* Create Rule Modal */}
-      {isCreateModalOpen && (
-        <CreateRuleModal
-          isOpen={isCreateModalOpen}
-          onClose={() => {
-            setIsCreateModalOpen(false);
-            setTargetCategoryForNewRule(null);
-          }}
-          onSuccess={() => {
-            refetchRules();
-            onRuleChanged?.();
-          }}
-        />
+    <div className="space-y-8">
+      {actionError && (
+        <div
+          role="alert"
+          className="rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-400"
+        >
+          {actionError}
+        </div>
       )}
 
-      {/* 1. Header Banner & Quick Actions */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-border-subtle">
-        <div>
-          <h2 className="text-base font-semibold text-text-primary flex items-center gap-2">
-            <Sliders className="w-4 h-4 text-accent-default" />
-            <span>Activity Categorization &amp; Rules</span>
-          </h2>
-          <p className="text-xs text-text-secondary mt-0.5">
-            Deterministic pattern-matching rules modeled after ActivityWatch. Rules evaluate in priority order.
-          </p>
-        </div>
+      {/* MAIN OVERVIEW (Matches Rules-dark/light.png) */}
+      {subView === "overview" && (
+        <>
+          {/* Your rules Table */}
+          <section aria-label="Your rules" className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-[var(--tasks-text-primary)]">Your rules</h2>
+              {personalRules.length > 0 && (
+                <span className="text-xs text-[var(--tasks-text-secondary)]">
+                  Checked top-to-bottom ahead of built-in categories
+                </span>
+              )}
+            </div>
 
-        <button
-          onClick={() => {
-            setTargetCategoryForNewRule(null);
-            setIsCreateModalOpen(true);
-          }}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-accent-default hover:bg-accent-hover transition-colors shadow-2xs cursor-pointer shrink-0"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>New Categorization Rule</span>
-        </button>
-      </div>
-
-      {/* 2. Standard Category Taxonomy Cards */}
-      <div className="space-y-2.5">
-        <div className="flex items-center justify-between text-xs">
-          <span className="font-semibold text-text-primary flex items-center gap-1.5">
-            <Layers className="w-3.5 h-3.5 text-text-muted" />
-            <span>Semantic Categories</span>
-          </span>
-          <span className="text-text-muted font-mono text-[11px]">
-            {Object.keys(CATEGORY_METADATA).length} core taxonomies
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-          {Object.entries(CATEGORY_METADATA).map(([modalityKey, meta]) => {
-            const Icon = meta.icon;
-            const customRulesCount = ruleCountsByModality[modalityKey] ?? 0;
-
-            return (
-              <div
-                key={modalityKey}
-                className="rounded-lg border border-border-subtle bg-bg-card p-3 flex flex-col justify-between space-y-2 hover:border-border-default transition-colors"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <div className={`p-1.5 rounded-md ${meta.badge}`}>
-                      <Icon className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <h4 className="text-xs font-semibold text-text-primary">{meta.label}</h4>
-                      <span className="text-[10px] font-mono text-text-muted">
-                        {customRulesCount === 1
-                          ? "1 custom rule"
-                          : `${customRulesCount} custom rules`}
-                      </span>
-                    </div>
-                  </div>
-
-                  <span className={`w-2 h-2 rounded-full ${meta.dot} mt-1`} />
-                </div>
-
-                <p className="text-[11px] text-text-secondary line-clamp-2 leading-relaxed">
-                  {meta.description}
+            {rulesQuery.isLoading ? (
+              <div className="py-8 text-xs text-[var(--tasks-text-secondary)]">
+                Loading your rules...
+              </div>
+            ) : personalRules.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[var(--tasks-divider)] px-6 py-10 text-center space-y-2">
+                <p className="text-sm font-medium text-[var(--tasks-text-primary)]">
+                  No custom rules yet
+                </p>
+                <p className="text-xs text-[var(--tasks-text-secondary)]">
+                  Start from an example below or click <strong>+ New rule</strong> to classify specific tools, repos, or URLs.
                 </p>
               </div>
-            );
-          })}
-        </div>
-      </div>
+            ) : (
+              <div className="border-t border-[var(--tasks-divider)]">
+                {/* Desktop Column Header */}
+                <div className="hidden sm:grid grid-cols-[56px_minmax(0,1fr)_180px_140px_72px_36px] gap-4 py-2.5 text-xs font-medium text-[var(--tasks-text-secondary)] border-b border-[var(--tasks-divider)]">
+                  <span>Order</span>
+                  <span>Rule</span>
+                  <span>Category</span>
+                  <span>Context</span>
+                  <span>Enabled</span>
+                  <span className="sr-only">Actions</span>
+                </div>
 
-      {/* 3. Custom Pattern Rules Table */}
-      <div className="space-y-2.5 pt-2">
-        <div className="flex items-center justify-between text-xs">
-          <div className="flex items-center gap-2">
-            <span className="font-semibold text-text-primary flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-accent-default" />
-              <span>Pattern Matching Rules</span>
-            </span>
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-bg-secondary text-text-secondary border border-border-subtle">
-              {rules.length} total
-            </span>
-          </div>
-          <span className="text-[11px] text-text-muted font-mono hidden sm:inline">
-            Evaluated from priority #1 downwards
-          </span>
-        </div>
+                <div className="divide-y divide-[var(--tasks-divider)]">
+                  {personalRules.map((rule, idx) => {
+                    const modMeta = rule.assignedModality
+                      ? getModalityMeta(rule.assignedModality)
+                      : null;
+                    const menuOpen = menuOpenId === rule.id;
 
-        {isRulesLoading ? (
-          <LoadingState label="Loading custom rules..." />
-        ) : rules.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-border-default bg-bg-card p-8 text-center space-y-3">
-            <div className="w-10 h-10 rounded-full bg-accent-subtle text-accent-default flex items-center justify-center mx-auto">
-              <Sliders className="w-5 h-5" />
+                    return (
+                      <div
+                        key={rule.id}
+                        className={`relative grid grid-cols-1 sm:grid-cols-[56px_minmax(0,1fr)_180px_140px_72px_36px] gap-2 sm:gap-4 items-center py-3.5 text-xs ${
+                          rule.isEnabled ? "" : "opacity-60"
+                        }`}
+                      >
+                        <span className="hidden sm:inline font-mono tabular-nums text-[var(--tasks-text-secondary)]">
+                          {idx + 1}
+                        </span>
+
+                        <div className="min-w-0">
+                          <p className="text-[13px] font-medium text-[var(--tasks-text-primary)] truncate">
+                            {rule.name}
+                          </p>
+                          <p className="mt-0.5 text-xs text-[var(--tasks-text-secondary)] truncate">
+                            {summarizeRuleConditions(rule)}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2 min-w-0">
+                          {modMeta ? (
+                            <>
+                              <span
+                                className="inline-block h-2 w-2 shrink-0 rounded-full"
+                                style={{ backgroundColor: modMeta.colorVar }}
+                                aria-hidden="true"
+                              />
+                              <span className="truncate text-[var(--tasks-text-primary)]">
+                                {modMeta.label}
+                              </span>
+                            </>
+                          ) : (
+                            <span className="text-[var(--tasks-text-secondary)]">—</span>
+                          )}
+                        </div>
+
+                        <div className="truncate text-[var(--tasks-text-secondary)]">
+                          {rule.assignedContext || "—"}
+                        </div>
+
+                        <div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={rule.isEnabled}
+                            aria-label={`Toggle ${rule.name}`}
+                            onClick={() => handleToggleEnabled(rule)}
+                            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tasks-accent)] ${
+                              rule.isEnabled
+                                ? "bg-[var(--tasks-button-bg)]"
+                                : "bg-[var(--tasks-divider)]"
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                                rule.isEnabled ? "translate-x-4.5" : "translate-x-1"
+                              }`}
+                            />
+                          </button>
+                        </div>
+
+                        <div className="relative flex justify-end">
+                          <button
+                            type="button"
+                            aria-label={`Actions for ${rule.name}`}
+                            aria-expanded={menuOpen}
+                            onClick={() => setMenuOpenId(menuOpen ? null : rule.id)}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--tasks-text-secondary)] hover:bg-[var(--tasks-sidebar)] hover:text-[var(--tasks-text-primary)]"
+                          >
+                            <MoreHorizontal className="h-4 w-4" />
+                          </button>
+
+                          {menuOpen && (
+                            <div className="absolute right-0 top-8 z-30 w-40 rounded-lg border border-[var(--tasks-divider)] bg-[var(--tasks-card)] py-1 shadow-xl text-xs">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMenuOpenId(null);
+                                  setEditingRule(rule);
+                                  setDuplicateMode(false);
+                                  setModalDraft(null);
+                                  setModalOpen(true);
+                                }}
+                                className="w-full px-3 py-1.5 text-left hover:bg-[var(--tasks-canvas)]"
+                              >
+                                Edit rule
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleBumpPriority(rule, -10)}
+                                className="w-full px-3 py-1.5 text-left hover:bg-[var(--tasks-canvas)]"
+                              >
+                                Move priority up
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleBumpPriority(rule, 10)}
+                                className="w-full px-3 py-1.5 text-left hover:bg-[var(--tasks-canvas)]"
+                              >
+                                Move priority down
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMenuOpenId(null);
+                                  setEditingRule(rule);
+                                  setDuplicateMode(true);
+                                  setModalDraft(null);
+                                  setModalOpen(true);
+                                }}
+                                className="w-full px-3 py-1.5 text-left hover:bg-[var(--tasks-canvas)]"
+                              >
+                                Duplicate
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDelete(rule)}
+                                className="w-full px-3 py-1.5 text-left text-[var(--tasks-late)] hover:bg-[var(--tasks-canvas)]"
+                              >
+                                Delete rule
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* Start from an example */}
+          <section className="space-y-3 border-t border-[var(--tasks-divider)] pt-6">
+            <h3 className="text-xs font-medium text-[var(--tasks-text-secondary)]">
+              Start from an example
+            </h3>
+            <div className="flex flex-wrap items-center gap-2.5">
+              {STARTER_EXAMPLES.map((ex) => (
+                <button
+                  key={ex.label}
+                  type="button"
+                  onClick={() => {
+                    setEditingRule(null);
+                    setDuplicateMode(false);
+                    setModalDraft(ex.draft);
+                    setModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--tasks-divider)] bg-[var(--tasks-card)] px-3.5 py-2 text-xs font-medium text-[var(--tasks-text-primary)] hover:border-[var(--tasks-accent)] transition-colors"
+                >
+                  <Plus className="h-3.5 w-3.5 text-[var(--tasks-text-secondary)]" />
+                  <span>{ex.label}</span>
+                </button>
+              ))}
             </div>
-            <div>
-              <h4 className="text-xs font-semibold text-text-primary">No Custom Rules Yet</h4>
-              <p className="text-xs text-text-muted mt-1 max-w-sm mx-auto">
-                ProductiveHix automatically classifies telemetry using deterministic fallbacks. Create rules to map specific applications or domains directly to categories.
-              </p>
-            </div>
+          </section>
+
+          {/* Bottom Navigation Links: Categories (10 built in) & Individual corrections */}
+          <div className="divide-y divide-[var(--tasks-divider)] border-y border-[var(--tasks-divider)]">
             <button
-              onClick={() => setIsCreateModalOpen(true)}
-              className="px-3 py-1.5 rounded-md text-xs font-medium text-white bg-accent-default hover:bg-accent-hover transition-colors shadow-2xs cursor-pointer inline-flex items-center gap-1.5"
+              type="button"
+              onClick={() => setSubView("catalog")}
+              className="w-full flex items-center justify-between py-4 text-left hover:bg-[var(--tasks-sidebar)]/40 transition-colors px-1"
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Create First Rule</span>
+              <span className="text-sm font-semibold text-[var(--tasks-text-primary)]">
+                Categories &amp; built-in catalog
+              </span>
+              <span className="inline-flex items-center gap-2 text-xs text-[var(--tasks-text-secondary)]">
+                <span>10 built in · {catalogQuery.data?.totalCount ?? 440} rules</span>
+                <ChevronRight className="h-4 w-4" />
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSubView("corrections")}
+              className="w-full flex items-center justify-between py-4 text-left hover:bg-[var(--tasks-sidebar)]/40 transition-colors px-1"
+            >
+              <span className="text-sm font-semibold text-[var(--tasks-text-primary)]">
+                Individual corrections
+              </span>
+              <span className="inline-flex items-center gap-2 text-xs text-[var(--tasks-text-secondary)]">
+                <span>
+                  {manualCorrections.length > 0
+                    ? `${manualCorrections.length} saved`
+                    : "None yet"}
+                </span>
+                <ChevronRight className="h-4 w-4" />
+              </span>
             </button>
           </div>
-        ) : (
-          <div className="rounded-xl border border-border-subtle bg-bg-card divide-y divide-border-subtle overflow-hidden shadow-2xs">
-            {/* Header */}
-            <div className="flex items-center gap-3 px-3.5 py-2.5 bg-bg-secondary/40 text-[11px] font-mono text-text-tertiary uppercase tracking-wider select-none border-b border-border-subtle">
-              <span className="w-16 shrink-0">Priority</span>
-              <span className="w-48 shrink-0">Rule Name</span>
-              <span className="flex-1 min-w-0">Pattern Matchers</span>
-              <span className="w-36 shrink-0 hidden md:inline">Assigned Category</span>
-              <span className="w-20 text-center shrink-0">Status</span>
-              <span className="w-12 text-right shrink-0">Action</span>
+        </>
+      )}
+
+      {/* SUBVIEW 1: BUILT-IN CATEGORIES, INTERACTIVE RULE TESTER & 423-RULE EXPLORER */}
+      {subView === "catalog" && (
+        <div className="space-y-8">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setSubView("overview")}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--tasks-accent)] hover:underline"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Back to Your rules</span>
+            </button>
+            <span className="text-xs text-[var(--tasks-text-secondary)]">
+              Built-in catalog v{catalogQuery.data?.version ?? "0.3.0"}
+            </span>
+          </div>
+
+          {/* 10 Built-in Categories Overview */}
+          <section aria-label="10 built-in categories" className="space-y-3">
+            <div>
+              <h2 className="text-base font-semibold text-[var(--tasks-text-primary)]">
+                10 built-in categories
+              </h2>
+              <p className="text-xs text-[var(--tasks-text-secondary)]">
+                Canonical taxonomy separating primary activity category from project context.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+              {MODALITY_ORDER.map((id) => {
+                const meta = getModalityMeta(id);
+                const taxDesc = catalogQuery.data?.taxonomy?.find((t) => t.id === id)?.description;
+                return (
+                  <div
+                    key={id}
+                    className="rounded-xl border border-[var(--tasks-divider)] bg-[var(--tasks-card)] p-3 space-y-1.5"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`inline-block h-2.5 w-2.5 rounded-full shrink-0 ${
+                          meta.isUnknown ? "border border-dashed bg-transparent" : ""
+                        }`}
+                        style={
+                          meta.isUnknown
+                            ? { borderColor: meta.colorVar }
+                            : { backgroundColor: meta.colorVar }
+                        }
+                        aria-hidden="true"
+                      />
+                      <span className="text-xs font-semibold truncate">{meta.label}</span>
+                    </div>
+                    {taxDesc && (
+                      <p className="text-[11px] leading-snug text-[var(--tasks-text-secondary)] line-clamp-2">
+                        {taxDesc}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Classification Kit Section 1: "Which rule would apply?" Interactive Rule Tester */}
+          <section aria-label="Which rule would apply" className="space-y-3">
+            <div>
+              <h2 className="text-base font-semibold text-[var(--tasks-text-primary)]">
+                Which rule would apply?
+              </h2>
+              <p className="text-xs text-[var(--tasks-text-secondary)]">
+                Test any window, app, or URL against your personal rules and the {catalogQuery.data?.totalCount ?? 440} built-in defaults.
+              </p>
             </div>
 
-            {/* Rule Rows */}
-            {rules.map((rule) => {
-              const modalityKey = rule.assignedModality ?? "unknown";
-              const meta = CATEGORY_METADATA[modalityKey] ?? CATEGORY_METADATA.unknown!;
-              const Icon = meta.icon;
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Test an observation */}
+              <div className="rounded-xl border border-[var(--tasks-divider)] bg-[var(--tasks-card)] p-5 space-y-3.5">
+                <h3 className="text-sm font-semibold text-[var(--tasks-text-primary)]">
+                  Test an observation
+                </h3>
 
-              return (
-                <div
-                  key={rule.id}
-                  className={`flex items-center gap-3 px-3.5 py-2.5 transition-colors ${
-                    rule.isEnabled ? "hover:bg-bg-secondary/40" : "opacity-50 bg-bg-secondary/20"
-                  }`}
-                >
-                  {/* Priority */}
-                  <div className="w-16 shrink-0 font-mono text-xs">
-                    <span className="px-1.5 py-0.5 rounded bg-bg-secondary border border-border-subtle text-text-secondary font-medium">
-                      #{rule.priority}
-                    </span>
-                  </div>
-
-                  {/* Name */}
-                  <div className="w-48 shrink-0 truncate">
-                    <span className="text-xs font-medium text-text-primary block truncate">
-                      {rule.name}
-                    </span>
-                    {rule.assignedContext && (
-                      <span className="text-[10px] text-accent-default font-mono flex items-center gap-1 mt-0.5">
-                        <Tag className="w-2.5 h-2.5" />
-                        {rule.assignedContext}
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Patterns */}
-                  <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
-                    {rule.applicationPattern && (
-                      <span className="px-1.5 py-0.5 rounded bg-bg-secondary border border-border-subtle text-text-secondary truncate max-w-[200px]" title={`App: ${rule.applicationPattern}`}>
-                        app: <span className="text-text-primary">{rule.applicationPattern}</span>
-                      </span>
-                    )}
-                    {rule.domainPattern && (
-                      <span className="px-1.5 py-0.5 rounded bg-bg-secondary border border-border-subtle text-text-secondary truncate max-w-[200px]" title={`Domain: ${rule.domainPattern}`}>
-                        domain: <span className="text-text-primary">{rule.domainPattern}</span>
-                      </span>
-                    )}
-                    {rule.titlePattern && (
-                      <span className="px-1.5 py-0.5 rounded bg-bg-secondary border border-border-subtle text-text-secondary truncate max-w-[200px]" title={`Title: ${rule.titlePattern}`}>
-                        title: <span className="text-text-primary">{rule.titlePattern}</span>
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Assigned Modality */}
-                  <div className="w-36 shrink-0 hidden md:flex items-center gap-1.5">
-                    <Icon className={`w-3.5 h-3.5 ${meta.color}`} />
-                    <span className="text-xs text-text-primary truncate">{meta.label}</span>
-                  </div>
-
-                  {/* Enable / Disable Toggle */}
-                  <div className="w-20 text-center shrink-0">
-                    <button
-                      onClick={() => handleToggleRule(rule)}
-                      title={rule.isEnabled ? "Click to disable rule" : "Click to enable rule"}
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium transition-colors cursor-pointer ${
-                        rule.isEnabled
-                          ? "bg-accent-subtle text-accent-default border border-accent-default/30"
-                          : "bg-bg-tertiary text-text-muted border border-border-subtle"
-                      }`}
-                    >
-                      {rule.isEnabled ? (
-                        <>
-                          <CheckCircle2 className="w-2.5 h-2.5" />
-                          <span>Active</span>
-                        </>
-                      ) : (
-                        <>
-                          <XCircle className="w-2.5 h-2.5" />
-                          <span>Off</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-
-                  {/* Delete Action */}
-                  <div className="w-12 text-right shrink-0">
-                    <button
-                      onClick={() => handleDeleteRule(rule.id)}
-                      title="Delete rule"
-                      className="p-1 rounded text-text-muted hover:text-error hover:bg-error/10 transition-colors cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* 4. Manual Overrides Section */}
-      {overrides.length > 0 && (
-        <div className="space-y-2.5 pt-4">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold text-text-primary flex items-center gap-1.5">
-              <History className="w-3.5 h-3.5 text-text-muted" />
-              <span>Block-Specific Manual Overrides</span>
-            </span>
-            <span className="text-text-muted font-mono text-[11px]">
-              {overrides.length} override{overrides.length > 1 ? "s" : ""}
-            </span>
-          </div>
-
-          <div className="rounded-xl border border-border-subtle bg-bg-card divide-y divide-border-subtle overflow-hidden text-xs">
-            {overrides.map((ov) => (
-              <div
-                key={ov.id}
-                className="flex items-center justify-between px-3.5 py-2.5 hover:bg-bg-secondary/40 transition-colors"
-              >
-                <div className="space-y-0.5 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium text-text-primary">{ov.targetApplication}</span>
-                    <span className="text-text-muted">&bull;</span>
-                    <span className="text-accent-default font-mono">
-                      {ov.targetClaimType}: {ov.overriddenValue}
-                    </span>
-                  </div>
-                  {ov.reason && (
-                    <p className="text-[11px] text-text-muted truncate max-w-md">{ov.reason}</p>
-                  )}
+                <div className="space-y-1">
+                  <label htmlFor="rule-tester-example" className="block text-xs text-[var(--tasks-text-secondary)]">
+                    Example
+                  </label>
+                  <select
+                    id="rule-tester-example"
+                    value={exampleIdx}
+                    onChange={(e) => {
+                      const nextIdx = Number.parseInt(e.target.value, 10);
+                      setExampleIdx(nextIdx);
+                      const chosen = RULE_TESTER_EXAMPLES[nextIdx];
+                      if (chosen) setTesterObs(chosen.obs);
+                    }}
+                    className="w-full rounded-lg border border-[var(--tasks-divider)] bg-[var(--tasks-canvas)] px-3 py-2 text-xs"
+                  >
+                    {RULE_TESTER_EXAMPLES.map((ex, idx) => (
+                      <option key={ex.label} value={idx}>
+                        {ex.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
-                <button
-                  onClick={() => handleDeleteOverride(ov.id)}
-                  title="Remove override"
-                  className="p-1 rounded text-text-muted hover:text-error hover:bg-error/10 transition-colors cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label htmlFor="rule-tester-app" className="block text-xs text-[var(--tasks-text-secondary)]">
+                      Application
+                    </label>
+                    <input
+                      id="rule-tester-app"
+                      type="text"
+                      value={testerObs.application}
+                      onChange={(e) => {
+                        setExampleIdx(-1);
+                        setTesterObs((prev) => ({ ...prev, application: e.target.value }));
+                      }}
+                      className="w-full rounded-lg border border-[var(--tasks-divider)] bg-[var(--tasks-canvas)] px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="rule-tester-url" className="block text-xs text-[var(--tasks-text-secondary)]">
+                      Website or URL
+                    </label>
+                    <input
+                      id="rule-tester-url"
+                      type="text"
+                      value={testerObs.url}
+                      placeholder="Optional"
+                      onChange={(e) => {
+                        setExampleIdx(-1);
+                        setTesterObs((prev) => ({ ...prev, url: e.target.value }));
+                      }}
+                      className="w-full rounded-lg border border-[var(--tasks-divider)] bg-[var(--tasks-canvas)] px-3 py-2 text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="rule-tester-title" className="block text-xs text-[var(--tasks-text-secondary)]">
+                    Window or page title
+                  </label>
+                  <input
+                    id="rule-tester-title"
+                    type="text"
+                    value={testerObs.title}
+                    placeholder="Optional"
+                    onChange={(e) => {
+                      setExampleIdx(-1);
+                      setTesterObs((prev) => ({ ...prev, title: e.target.value }));
+                    }}
+                    className="w-full rounded-lg border border-[var(--tasks-divider)] bg-[var(--tasks-canvas)] px-3 py-2 text-xs"
+                  />
+                </div>
+
+                <label className="inline-flex items-center gap-2 text-xs text-[var(--tasks-text-secondary)] cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={testerObs.isAfk}
+                    onChange={(e) => {
+                      setExampleIdx(-1);
+                      setTesterObs((prev) => ({ ...prev, isAfk: e.target.checked }));
+                    }}
+                    className="rounded border-[var(--tasks-divider)]"
+                  />
+                  <span>Confirmed away on this device</span>
+                </label>
               </div>
-            ))}
-          </div>
+
+              {/* Proposed label */}
+              <div
+                aria-live="polite"
+                className="rounded-xl border border-[var(--tasks-divider)] bg-[var(--tasks-card)] p-5 flex flex-col justify-between space-y-4"
+              >
+                <div className="space-y-2.5">
+                  <h3 className="text-sm font-semibold text-[var(--tasks-text-primary)]">
+                    Proposed label
+                  </h3>
+                  <div className="flex items-center gap-2.5 pt-1">
+                    <span
+                      className="inline-block h-3 w-3 rounded-full shrink-0"
+                      style={{ backgroundColor: getModalityMeta(testerResult.family).colorVar }}
+                      aria-hidden="true"
+                    />
+                    <span className="text-xl font-semibold tracking-tight text-[var(--tasks-accent)]">
+                      {[testerResult.familyLabel, testerResult.context].filter(Boolean).join(" · ")}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[var(--tasks-text-secondary)]">
+                    {testerResult.group} /{" "}
+                    {testerResult.type === "unknown"
+                      ? "Specific activity undetermined"
+                      : ACTIVITY_TYPE_LABELS[testerResult.type] ?? testerResult.type}
+                  </p>
+                  <p className="font-mono text-xs text-[var(--tasks-text-primary)]">
+                    Selected rule · {testerResult.selectedRuleId}
+                  </p>
+                  <p className="text-xs text-[var(--tasks-text-secondary)]">{testerResult.proofText}</p>
+                </div>
+
+                <p className="text-[11px] text-[var(--tasks-text-secondary)] border-t border-[var(--tasks-divider)] pt-3">
+                  A website or file match identifies context. Playback, human attention and task
+                  completion require separate evidence.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* Classification Kit Section 2: Proposed Default Library (423 patterns) */}
+          <section aria-label="Built-in default library" className="space-y-3">
+            <div>
+              <h2 className="text-base font-semibold text-[var(--tasks-text-primary)]">
+                Built-in default library
+              </h2>
+              <p className="text-xs text-[var(--tasks-text-secondary)]">
+                Select a row to inspect exact conditions, customize it as your own rule, or disable it for your account. Away comes from device evidence.
+              </p>
+            </div>
+
+            {/* Family Filter Chips */}
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                aria-pressed={catalogFamily === "all"}
+                onClick={() => setCatalogFamily("all")}
+                className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                  catalogFamily === "all"
+                    ? "border-[var(--tasks-accent)] bg-[var(--tasks-selected)] text-[var(--tasks-accent)]"
+                    : "border-[var(--tasks-divider)] bg-[var(--tasks-card)] text-[var(--tasks-text-secondary)] hover:text-[var(--tasks-text-primary)]"
+                }`}
+              >
+                All
+              </button>
+              {MODALITY_ORDER.filter((m) => m !== "idle_away").map((m) => {
+                const meta = getModalityMeta(m);
+                const active = catalogFamily === m;
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setCatalogFamily(m)}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      active
+                        ? "border-[var(--tasks-accent)] bg-[var(--tasks-selected)] text-[var(--tasks-accent)]"
+                        : "border-[var(--tasks-divider)] bg-[var(--tasks-card)] text-[var(--tasks-text-secondary)] hover:text-[var(--tasks-text-primary)]"
+                    }`}
+                  >
+                    {meta.shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Search + Source Toolbar */}
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-[var(--tasks-text-secondary)]" />
+                <input
+                  type="search"
+                  aria-label="Search built-in rules"
+                  value={catalogSearch}
+                  onChange={(e) => setCatalogSearch(e.target.value)}
+                  placeholder="Search host, app, group or context"
+                  className="w-full rounded-lg border border-[var(--tasks-divider)] bg-[var(--tasks-card)] pl-8 pr-3 py-2 text-xs placeholder:text-[var(--tasks-text-secondary)]/60 focus:border-[var(--tasks-accent)] focus:outline-none"
+                />
+              </div>
+              <select
+                aria-label="Source filter"
+                value={catalogSource}
+                onChange={(e) => setCatalogSource(e.target.value as "all" | "host" | "app")}
+                className="rounded-lg border border-[var(--tasks-divider)] bg-[var(--tasks-card)] px-3 py-2 text-xs"
+              >
+                <option value="all">All sources</option>
+                <option value="host">Websites</option>
+                <option value="app">Applications</option>
+              </select>
+            </div>
+
+            <p className="text-xs text-[var(--tasks-text-secondary)]">
+              {filteredCatalogEntries.length} patterns · {uniqueCatalogIdentifiers} identifiers
+            </p>
+
+            {catalogQuery.isLoading ? (
+              <div className="py-8 text-xs text-[var(--tasks-text-secondary)]">
+                Loading built-in rule library...
+              </div>
+            ) : (
+              <div className="divide-y divide-[var(--tasks-divider)] border-y border-[var(--tasks-divider)]">
+                {filteredCatalogEntries.slice(0, 120).map((entry) => {
+                  const modMeta = getModalityMeta(entry.family);
+                  const expanded = expandedCatalogId === entry.id;
+
+                  return (
+                    <div
+                      key={entry.id}
+                      className={entry.disabled ? "opacity-55" : ""}
+                    >
+                      <button
+                        type="button"
+                        aria-expanded={expanded}
+                        onClick={() => setExpandedCatalogId(expanded ? null : entry.id)}
+                        className="w-full grid grid-cols-2 sm:grid-cols-4 gap-2 px-2 py-3 text-left text-xs items-center hover:bg-[var(--tasks-selected)]/35 transition-colors"
+                      >
+                        <span className="font-medium text-[var(--tasks-text-primary)] truncate">
+                          {entry.value}
+                        </span>
+                        <span className="text-[var(--tasks-text-secondary)] truncate">
+                          {entry.group}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 truncate text-[var(--tasks-text-primary)]">
+                          <span
+                            className="inline-block h-2 w-2 rounded-full shrink-0"
+                            style={{ backgroundColor: modMeta.colorVar }}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">{modMeta.shortLabel}</span>
+                        </span>
+                        <span className="flex items-center justify-end gap-1.5 text-[var(--tasks-accent)] truncate">
+                          <span className="truncate">{entry.context || "Conditions"}</span>
+                          <ChevronRight
+                            className={`h-3.5 w-3.5 shrink-0 transition-transform ${
+                              expanded ? "rotate-90" : ""
+                            }`}
+                          />
+                        </span>
+                      </button>
+
+                      {expanded && (
+                        <div className="px-3 pb-3.5 pt-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[var(--tasks-card)]/60 text-xs">
+                          <p className="font-mono text-[11px] text-[var(--tasks-text-secondary)] break-all">
+                            {[
+                              `Order ${entry.order}`,
+                              entry.field === "app"
+                                ? "Exact process name without .exe"
+                                : "Exact host ignoring www",
+                              entry.path ? `Path matches ${entry.path}` : null,
+                              entry.title ? `Title matches ${entry.title}` : null,
+                              `Type ${entry.type}`,
+                              `ID ${entry.id}`,
+                            ]
+                              .filter(Boolean)
+                              .join("   ·   ")}
+                          </p>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingRule(null);
+                                setDuplicateMode(false);
+                                setModalDraft({
+                                  name: `Override ${entry.value}`,
+                                  conditions: [
+                                    {
+                                      field: entry.field === "host" ? "domain" : "application",
+                                      operator: "equals",
+                                      value: entry.value,
+                                    },
+                                  ],
+                                  assignedModality: entry.family,
+                                  assignedActivityType: entry.type !== "unknown" ? entry.type : null,
+                                  assignedContext: entry.context,
+                                });
+                                setModalOpen(true);
+                              }}
+                              className="rounded-md border border-[var(--tasks-divider)] px-2.5 py-1 text-[11px] font-medium hover:bg-[var(--tasks-canvas)]"
+                            >
+                              Customize
+                            </button>
+                            <button
+                              type="button"
+                              disabled={toggleCatalog.isPending}
+                              onClick={() => handleCatalogToggle(entry.id, entry.disabled)}
+                              className={`rounded-md border px-2.5 py-1 text-[11px] font-medium ${
+                                entry.disabled
+                                  ? "border-[var(--tasks-accent)] text-[var(--tasks-accent)]"
+                                  : "border-[var(--tasks-divider)] text-[var(--tasks-text-secondary)] hover:text-[var(--tasks-text-primary)]"
+                              }`}
+                            >
+                              {entry.disabled ? "Re-enable" : "Disable"}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+                {filteredCatalogEntries.length > 120 && (
+                  <div className="py-3 text-center text-[11px] text-[var(--tasks-text-secondary)]">
+                    Showing first 120 of {filteredCatalogEntries.length} matching patterns — use
+                    search or category chips above to narrow further.
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
         </div>
       )}
+
+      {/* SUBVIEW 2: INDIVIDUAL CORRECTIONS */}
+      {subView === "corrections" && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setSubView("overview")}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--tasks-accent)] hover:underline"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Back to Your rules</span>
+            </button>
+            <span className="text-xs text-[var(--tasks-text-secondary)]">
+              One-off interval corrections
+            </span>
+          </div>
+
+          {manualCorrections.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[var(--tasks-divider)] px-6 py-12 text-center space-y-1.5">
+              <p className="text-sm font-medium text-[var(--tasks-text-primary)]">
+                No individual interval corrections yet
+              </p>
+              <p className="text-xs text-[var(--tasks-text-secondary)]">
+                When you correct a single interval from Activity details without creating a global rule, it appears here so you can revert it anytime.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-[var(--tasks-divider)] border-y border-[var(--tasks-divider)]">
+              {manualCorrections.map((ov) => (
+                <div
+                  key={ov.id}
+                  className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                >
+                  <div className="space-y-0.5 min-w-0">
+                    <p className="font-medium text-[var(--tasks-text-primary)]">
+                      {ov.targetApplication} · {ov.targetClaimType}:{" "}
+                      <span className="text-[var(--tasks-accent)]">{ov.overriddenValue}</span>
+                    </p>
+                    <p className="font-mono text-[11px] text-[var(--tasks-text-secondary)]">
+                      {formatClockTime(ov.targetTimeWindowStart)}–
+                      {formatClockTime(ov.targetTimeWindowEnd)}
+                      {ov.reason ? ` · ${ov.reason}` : ""}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={deleteOverride.isPending}
+                    onClick={() => deleteOverride.mutate(ov.id)}
+                    className="self-start sm:self-center rounded-md border border-[var(--tasks-divider)] px-2.5 py-1 text-[11px] font-medium text-[var(--tasks-late)] hover:bg-[var(--tasks-card)] disabled:opacity-50"
+                  >
+                    Revert
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <CreateRuleModal
+        open={effectiveModalOpen}
+        onClose={closeModal}
+        onSuccess={() => onRuleChanged?.()}
+        editingRule={modalOpen ? editingRule : null}
+        duplicateMode={modalOpen ? duplicateMode : false}
+        initialDraft={effectiveDraft}
+      />
     </div>
   );
 }

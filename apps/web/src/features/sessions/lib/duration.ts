@@ -39,6 +39,18 @@ export function formatSessionDurationExact(totalSeconds: number | null | undefin
   return parts.join(" ");
 }
 
+/** Clock display (`MM:SS` or `H:MM:SS`) for active timers; floors non-negative seconds. */
+export function formatElapsedClock(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const hours = Math.floor(safe / 3600);
+  const minutes = Math.floor((safe % 3600) / 60);
+  const seconds = safe % 60;
+  if (hours > 0) {
+    return `${hours}:${minutes.toString().padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`;
+  }
+  return `${minutes.toString().padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`;
+}
+
 /**
  * Target-vs-actual variance line for one session.
  * Positive values are over target, negative under; both are plain variance,

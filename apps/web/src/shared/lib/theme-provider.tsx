@@ -76,14 +76,14 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     mediaQuery.addEventListener("change", handleChange);
 
     const handleStorage = (e: StorageEvent) => {
-      if (e.key === "theme" && e.newValue) {
-        const nextTheme = e.newValue as ThemeMode;
-        if (nextTheme === "light" || nextTheme === "dark" || nextTheme === "system") {
-          setThemeState(nextTheme);
-          const resolved = applyThemeToDom(nextTheme);
-          setResolvedTheme(resolved);
-        }
-      }
+      if (e.key !== "theme") return;
+      const nextTheme: ThemeMode =
+        e.newValue === "light" || e.newValue === "dark" || e.newValue === "system"
+          ? e.newValue
+          : "dark";
+      setThemeState(nextTheme);
+      const resolved = applyThemeToDom(nextTheme);
+      setResolvedTheme(resolved);
     };
     window.addEventListener("storage", handleStorage);
 

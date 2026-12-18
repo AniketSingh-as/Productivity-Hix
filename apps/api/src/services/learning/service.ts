@@ -1,6 +1,19 @@
-import type { LearningAssessment } from "@repo/types";
+import type {
+  LearningAssessment,
+  LearningEvaluationMode,
+  LearningSelfRating,
+} from "@repo/types";
 import { averageRecallScore } from "@repo/analytics";
 import { getDb } from "../../lib/prisma";
+
+type AnswerRow = {
+  answer: string | null;
+  score: number | null;
+  evaluationMode?: string | null;
+  selfRating?: string | null;
+  skipped?: boolean | null;
+  answeredAt?: Date | null;
+};
 
 function serializeAssessment(row: {
   id: string;
@@ -14,7 +27,7 @@ function serializeAssessment(row: {
     assessmentId: string;
     prompt: string;
     expectedAnswer: string | null;
-    answer: { answer: string; score: number | null } | null;
+    answer: AnswerRow | null;
   }>;
 }): LearningAssessment {
   return {
@@ -31,6 +44,10 @@ function serializeAssessment(row: {
       expectedAnswer: question.expectedAnswer,
       answer: question.answer?.answer ?? null,
       score: question.answer?.score ?? null,
+      evaluationMode: (question.answer?.evaluationMode as LearningEvaluationMode | null) ?? null,
+      selfRating: (question.answer?.selfRating as LearningSelfRating | null) ?? null,
+      skipped: Boolean(question.answer?.skipped),
+      answeredAt: question.answer?.answeredAt?.toISOString() ?? null,
     })),
   };
 }
@@ -67,25 +84,80 @@ export async function createAssessment(
 export async function answerQuestion(
   userId: string,
   questionId: string,
-  input: { answer: string; score?: number | null },
+  input: {
+    answer?: string | null;
+    score?: number | null;
+    evaluationMode?: LearningEvaluationMode;
+    selfRating?: LearningSelfRating | null;
+    skipped?: boolean;
+  },
 ) {
   const question = await getDb().learningQuestion.findFirst({
     where: { id: questionId, assessment: { userId } },
   });
-  if (!question) throw new Error("Learning question not found");
+  if (!question) {
+    const err = new Error("Learning question not found") as Error & { statusCode?: number };
+    err.statusCode = 404;
+    throw err;
+  }
+
+  const evaluationMode: LearningEvaluationMode =
+    input.evaluationMode ?? (input.skipped ? "skipped" : "typed");
+  const isSkipped = evaluationMode === "skipped" || Boolean(input.skipped);
+
+  const persistedAnswer =
+    evaluationMode === "typed" && typeof input.answer === "string" && input.answer.trim().length > 0
+      ? input.answer.trim()
+      : null;
+
+  const persistedSelfRating: LearningSelfRating | null = isSkipped
+    ? null
+    : (input.selfRating ??
+      (input.score === 1 ? "got_it" : input.score === 0 ? "need_review" : null));
+
+  const persistedScore: number | null = isSkipped
+    ? null
+    : input.score !== undefined && input.score !== null
+      ? input.score
+      : persistedSelfRating === "got_it"
+        ? 1
+        : persistedSelfRating === "need_review"
+          ? 0
+          : null;
+
+  const answerData = {
+    answer: persistedAnswer,
+    evaluationMode,
+    selfRating: persistedSelfRating,
+    skipped: isSkipped,
+    score: persistedScore,
+  };
+
   const answer = await getDb().learningAnswer.upsert({
     where: { questionId },
-    update: input,
-    create: { questionId, ...input },
+    update: answerData,
+    create: { questionId, ...answerData },
   });
+
   const questions = await getDb().learningQuestion.findMany({
     where: { assessmentId: question.assessmentId },
     include: { answer: true },
   });
-  const score = averageRecallScore(questions.map((item) => item.answer?.score));
+
+  const allQuestionsHandled = questions.length > 0 && questions.every((item) => item.answer !== null);
+  const scoredValues = questions
+    .filter((item) => item.answer && !item.answer.skipped)
+    .map((item) => item.answer?.score ?? null);
+  const hasAnyScored = scoredValues.some((s) => s !== null);
+  const score = hasAnyScored ? averageRecallScore(scoredValues) : null;
+
   await getDb().learningAssessment.update({
     where: { id: question.assessmentId },
-    data: { score, completedAt: new Date() },
+    data: {
+      score,
+      completedAt: allQuestionsHandled ? new Date() : null,
+    },
   });
-  return { answer, score };
+
+  return { answer, score, completed: allQuestionsHandled };
 }

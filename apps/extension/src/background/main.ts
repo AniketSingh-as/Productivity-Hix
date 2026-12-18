@@ -6,23 +6,20 @@ import { getSettings, updateSettings, ensureDevAuth } from "../storage/settings"
 import { getDesktopStatus } from "./desktop";
 import { ExtensionQueue } from "./queue";
 import { ExtensionSyncManager } from "./sync";
-import { TabTracker } from "./tabs";
+import { isExcludedTabUrl, TabTracker } from "./tabs";
 import { activityEngine } from "./activity-engine";
 import { reflectionEngine } from "./reflection-engine";
 import { inactivityEngine } from "./inactivity-engine";
 import { checkInQueue } from "./checkin-queue";
-import { showFocusEndedNotification } from "./notifications";
 import { focusGuard } from "./focus-guard";
-// Initialize engines so their constructors run
 import "./availability-manager";
-
 
 const queue = new ExtensionQueue();
 const tracker = new TabTracker();
 const syncManager = new ExtensionSyncManager(queue);
 
 let flushTimeout: ReturnType<typeof setTimeout> | null = null;
-let schedulerTicker: ReturnType<typeof setInterval> | null = null;
+let trackingGeneration = 0;
 
 function triggerDebouncedFlush(delayMs = 1500) {
   if (flushTimeout) clearTimeout(flushTimeout);
@@ -32,21 +29,78 @@ function triggerDebouncedFlush(delayMs = 1500) {
   }, delayMs);
 }
 
-// The old scheduler ticker has been replaced by the state-driven engines.
+async function enqueueEvents(events: BrowserActivityEvent[]) {
+  if (events.length === 0) return;
+  await queue.enqueue(events);
+  triggerDebouncedFlush();
+}
 
-async function recordTabEvent(eventPromise: Promise<BrowserActivityEvent | null>) {
+/**
+ * Evaluates a deferred tab/activity callback ONLY after confirming recording
+ * is allowed AND generation token still matches (pre-flight + post-flight gate).
+ */
+async function withTrackingGate(
+  fn: () => Promise<BrowserActivityEvent | BrowserActivityEvent[] | null>,
+  options?: { isIncognito?: boolean; url?: string | null; markBrowserActivity?: boolean },
+): Promise<void> {
+  if (options?.isIncognito) return;
+  if (options?.url !== undefined && isExcludedTabUrl(options.url)) return;
+
   const settings = await getSettings();
   if (settings.trackingPaused) return;
-  const event = await eventPromise;
-  if (event) {
-    await queue.enqueue([event]);
-    triggerDebouncedFlush();
+  const gen = trackingGeneration;
 
-    // Record meaningful activity for activity engine
-    if (event.data && "domain" in event.data && typeof event.data.domain === "string") {
-      const ts = typeof event.timestamp === "number" ? event.timestamp : Date.now();
-      activityEngine.registerBrowserActivity(ts);
+  if (options?.markBrowserActivity) {
+    activityEngine.registerBrowserActivity();
+  }
+
+  const result = await fn();
+  const after = await getSettings();
+  if (after.trackingPaused || gen !== trackingGeneration) {
+    return;
+  }
+
+  if (Array.isArray(result)) {
+    await enqueueEvents(result);
+  } else if (result) {
+    await enqueueEvents([result]);
+  }
+}
+
+async function syncPreferencesFromApi(): Promise<void> {
+  try {
+    const prefs = await apiClient.getUserPreferences();
+    if (!prefs) return;
+    await reflectionEngine.updateConfig({
+      quietHoursEnabled: prefs.quietHoursEnabled,
+      quietHoursStart: prefs.quietHoursStart,
+      quietHoursEnd: prefs.quietHoursEnd,
+      timezone: prefs.timezone ?? null,
+      suppressCheckInsDuringFocus: prefs.suppressCheckInsDuringFocus,
+      revision: prefs.revision,
+    });
+    await inactivityEngine.reloadConfig();
+    if (prefs.revision != null) {
+      await updateSettings({ lastPreferencesRevision: prefs.revision });
     }
+  } catch {
+    // Offline or unauthenticated
+  }
+}
+
+async function broadcastRecordingStateToTabs(trackingPaused: boolean): Promise<void> {
+  try {
+    if (!chrome.tabs?.query) return;
+    const tabs = await chrome.tabs.query({});
+    for (const tab of tabs) {
+      if (tab.id !== undefined) {
+        chrome.tabs
+          .sendMessage(tab.id, { type: "PRODUCTIVEHIX_RECORDING_STATE", trackingPaused })
+          .catch(() => {});
+      }
+    }
+  } catch {
+    // Non-fatal
   }
 }
 
@@ -54,12 +108,9 @@ async function initialize() {
   const settings = await getSettings();
   tracker.setInstallationId(settings.installationId);
 
-  // Initialize engines (they load their state automatically in constructor)
-
-  // Bootstrap real dev authentication device token if not present
   if (!settings.deviceToken) {
     void ensureDevAuth().then((auth) => {
-      if (auth) console.log("[INIT] Extension authenticated with device token.");
+      if (auth) void focusGuard.refreshSession();
     });
   }
 
@@ -67,79 +118,73 @@ async function initialize() {
 
   if (!settings.trackingPaused) {
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    if (tab?.url && !tab.url.startsWith("chrome://")) {
-      await recordTabEvent(tracker.handleTabActivated(tab));
+    if (tab && !tab.incognito && tab.url && !isExcludedTabUrl(tab.url)) {
+      await withTrackingGate(() => tracker.handleTabActivated(tab), {
+        isIncognito: tab.incognito,
+        url: tab.url,
+      });
     }
   }
 
-  // Flush any pending offline check-ins
   void checkInQueue.flush();
-
-  // Initialize focus session tracker and 3-tab guard
-  void focusGuard.init();
-
-  // Sync preferences from backend (quiet hours & schedule)
-  void apiClient.getUserPreferences().then((prefs) => {
-    if (prefs) {
-      void reflectionEngine.updateConfig({
-        quietHoursEnabled: prefs.quietHoursEnabled,
-        quietHoursStart: prefs.quietHoursStart,
-        quietHoursEnd: prefs.quietHoursEnd,
-        suppressCheckInsDuringFocus: prefs.suppressCheckInsDuringFocus,
-      });
-      void inactivityEngine.reloadConfig();
-    }
-  }).catch(() => {
-    // Backend may not be reachable immediately
-  });
+  void syncPreferencesFromApi();
 }
 
-chrome.runtime.onInstalled.addListener(() => void initialize());
-chrome.runtime.onStartup.addListener(() => void initialize());
+focusGuard.registerTabListeners();
+void focusGuard.init();
+void chrome.alarms.clear("focus-target-alarm");
 void initialize();
 
 // Active tab switch
 chrome.tabs.onActivated.addListener(async ({ tabId }) => {
   try {
     const tab = await chrome.tabs.get(tabId);
-    if (!tab?.url || tab.url.startsWith("chrome://")) return;
-    await recordTabEvent(tracker.handleTabActivated(tab));
+    if (!tab?.url || tab.incognito || isExcludedTabUrl(tab.url)) return;
+    await withTrackingGate(() => tracker.handleTabActivated(tab), {
+      isIncognito: tab.incognito,
+      url: tab.url,
+      markBrowserActivity: true,
+    });
   } catch {
-    // Tabs can disappear between activation and lookup.
+    // Tab closed between event and lookup
   }
 });
 
-// Tab URL or title change
+// Tab URL, title, or audible transitions
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
-  if (!tab.url || tab.url.startsWith("chrome://")) return;
-  await recordTabEvent(tracker.handleTabUpdated(tabId, changeInfo, tab));
+  if (!tab.url || tab.incognito || isExcludedTabUrl(tab.url)) return;
+  await withTrackingGate(() => tracker.handleTabUpdated(tabId, changeInfo, tab), {
+    isIncognito: tab.incognito,
+    url: tab.url,
+  });
+});
+
+// Closed background audible tab
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  await withTrackingGate(() => tracker.handleTabRemoved(tabId));
 });
 
 // Window focus changed
 chrome.windows.onFocusChanged.addListener(async (windowId) => {
-  await recordTabEvent(tracker.handleWindowFocusChanged(windowId));
-  
-  // No longer need to manually notify stopped working, ActivityEngine handles IDLE transitions
+  await withTrackingGate(() => tracker.handleWindowFocusChanged(windowId));
 });
 
 // Idle state changed
 chrome.idle.onStateChanged.addListener(async (state) => {
   const settings = await getSettings();
   if (settings.trackingPaused) return;
-  const idleEvent = normalizeBrowserIdleEvent(settings.installationId, state === "active" ? "active" : "idle");
+  const idleEvent = normalizeBrowserIdleEvent(
+    settings.installationId,
+    state === "active" ? "active" : "idle",
+  );
   await queue.enqueue([idleEvent]);
   triggerDebouncedFlush();
 
-  // Real user return is the only "activity" signal here — a mere heartbeat
-  // (browser alive, user away) must never reset the activity clock, or the
-  // engines can never observe IDLE while the browser stays open.
   if (state === "active") {
     activityEngine.registerDesktopActivity();
   }
 });
 
-// MV3 Alarms for queue flushing, long-session heartbeat, and focus target checks.
-// Check-in scheduling is state-driven (ActivityEngine ticks) — no eval alarm.
 chrome.alarms.create("productivehix-sync", { periodInMinutes: 1 });
 chrome.alarms.create("productivehix-heartbeat", { periodInMinutes: 0.5 });
 
@@ -148,11 +193,9 @@ chrome.alarms.onAlarm.addListener((alarm) => {
     void syncManager.flushQueue();
     void checkInQueue.flush();
     void focusGuard.refreshSession();
+    void syncPreferencesFromApi();
   } else if (alarm.name === "productivehix-heartbeat") {
-    void recordTabEvent(tracker.handlePeriodicHeartbeat());
-    focusGuard.checkTargetCompletion();
-  } else if (alarm.name === "focus-target-alarm") {
-    focusGuard.checkTargetCompletion();
+    void withTrackingGate(() => tracker.handlePeriodicHeartbeatAll());
   }
 });
 
@@ -170,13 +213,17 @@ async function statusResponse() {
   return {
     installationId: settings.installationId,
     authenticated: Boolean(settings.deviceToken),
-    deviceToken: settings.deviceToken ? `${settings.deviceToken.slice(0, 16)}...` : undefined,
+    webUrl: settings.webUrl,
+    apiUrl: settings.apiUrl,
+    deviceToken: settings.deviceToken ? `${settings.deviceToken.slice(0, 12)}...` : undefined,
     trackingPaused: settings.trackingPaused,
     eventsCreated: settings.eventsCreated,
     eventsQueued: queueSize,
     eventsUploaded: settings.eventsUploaded,
     lastEvent: settings.lastEvent,
     lastUpload: settings.lastUpload,
+    lastAttempt: settings.lastAttempt ?? null,
+    lastError: settings.lastError ?? null,
     queueSize,
     apiReachable,
     desktop,
@@ -206,164 +253,195 @@ async function handleSubmitCheckIn(payload: CheckInCreateInput): Promise<{
       if (result?.id) {
         await reflectionEngine.forceReset();
         await reflectionEngine.recordCheckInCompleted();
+        await inactivityEngine.clearPendingGapContext();
         return { success: true, queuedOffline: false, checkIn: result };
       }
-    } catch (err) {
-      console.warn("[SUBMIT CHECKIN] Online submit failed, falling back to durable queue:", err);
+    } catch {
+      // Queue on failure
     }
   }
 
   await checkInQueue.enqueue(payload);
   await reflectionEngine.forceReset();
   await reflectionEngine.recordCheckInCompleted();
+  await inactivityEngine.clearPendingGapContext();
   return { success: true, queuedOffline: true };
 }
 
-chrome.runtime.onMessage.addListener(
-  (message: any, _sender, sendResponse) => {
-    if (message.type === "browser-activity-signal") {
-      activityEngine.registerBrowserActivity(message.timestamp || Date.now());
-      sendResponse({ received: true });
+chrome.runtime.onMessage.addListener((message: any, sender, sendResponse) => {
+  if (message.type === "get-recording-policy") {
+    void getSettings().then((s) =>
+      sendResponse({ trackingPaused: s.trackingPaused }),
+    );
+    return true;
+  }
+
+  if (message.type === "browser-activity-signal") {
+    if (sender.tab?.incognito || isExcludedTabUrl(sender.url)) {
+      sendResponse({ received: false });
       return true;
     }
-    if (message.type === "get-status") {
-      void statusResponse().then(sendResponse);
-      return true;
-    }
-    if (message.type === "set-tracking" && typeof message.trackingPaused === "boolean") {
-      void updateSettings({ trackingPaused: message.trackingPaused })
-        .then(() => statusResponse())
-        .then(sendResponse);
-      return true;
-    }
-    if (message.type === "trigger-sync") {
-      void syncManager.flushQueue().then(() => statusResponse()).then(sendResponse);
-      return true;
-    }
-    if (message.type === "trigger-auth") {
-      void ensureDevAuth().then(() => statusResponse()).then(sendResponse);
-      return true;
-    }
-    if (message.type === "trigger-checkin-notification") {
-      void reflectionEngine.forceTrigger().then(async () => {
-        const res = await statusResponse();
-        sendResponse({ sent: true, state: res.scheduler });
-      });
-      return true;
-    }
-    if (message.type === "reset-scheduler-timer") {
-      void reflectionEngine.resetTimer(message.seconds).then(async () => {
-        const res = await statusResponse();
-        sendResponse({ success: true, state: res.scheduler });
-      });
-      return true;
-    }
-    if (message.type === "update-scheduler-config") {
-      void reflectionEngine.updateConfig(message.config || {}).then(async () => {
-        await inactivityEngine.reloadConfig();
-        const res = await statusResponse();
-        sendResponse({ success: true, state: res.scheduler });
-      });
-      return true;
-    }
-    if (message.type === "submit-checkin" && message.payload) {
-      void handleSubmitCheckIn(message.payload).then(sendResponse);
-      return true;
-    }
-    if (message.type === "get-reflection-prompt") {
-      // The engine's queued prompt: actually-tracked interval (nulls when
-      // none) plus the delivered prompt lifecycle id — the popup must not
-      // invent either.
-      sendResponse(reflectionEngine.getPendingPrompt());
-      return true;
-    }
-    if (message.type === "skip-reflection-prompt") {
-      // Popup exited without answering: resolve SKIPPED best-effort.
-      void reflectionEngine.skipPendingPrompt();
-      sendResponse({ success: true });
-      return true;
-    }
-    if (message.type === "trigger-focus-ended-notification") {
-      void showFocusEndedNotification({
-        taskTitle: message.taskTitle,
-        durationMinutes: message.durationMinutes,
-      }).then(() => {
-        sendResponse({ success: true });
-      });
-      return true;
-    }
-    if (message.type === "get-active-session") {
-      sendResponse(focusGuard.getCurrentSession());
-      return true;
-    }
-    if (message.type === "refresh-active-session") {
-      void focusGuard.refreshSession().then(sendResponse);
-      return true;
-    }
-    if (message.type === "session:started_local" || message.type === "session:resumed_local") {
-      if (message.session) {
-        focusGuard.setSession(message.session);
+    void getSettings().then((settings) => {
+      if (!settings.trackingPaused) {
+        activityEngine.registerBrowserActivity(message.timestamp || Date.now());
+        sendResponse({ received: true });
       } else {
-        void focusGuard.refreshSession();
+        sendResponse({ received: false });
+      }
+    });
+    return true;
+  }
+
+  if (message.type === "get-status") {
+    void statusResponse().then(sendResponse);
+    return true;
+  }
+
+  if (message.type === "set-tracking" && typeof message.trackingPaused === "boolean") {
+    trackingGeneration += 1;
+    const paused = Boolean(message.trackingPaused);
+    void tracker
+      .resetTrackingState()
+      .then(() => updateSettings({ trackingPaused: paused }))
+      .then(() => broadcastRecordingStateToTabs(paused))
+      .then(() => statusResponse())
+      .then(sendResponse);
+    return true;
+  }
+
+  if (message.type === "trigger-sync") {
+    void syncManager
+      .flushQueue({ force: true })
+      .then(() => checkInQueue.flush())
+      .then(() => statusResponse())
+      .then(sendResponse);
+    return true;
+  }
+
+  if (message.type === "trigger-auth") {
+    void ensureDevAuth().then(() => statusResponse()).then(sendResponse);
+    return true;
+  }
+
+  if (message.type === "trigger-checkin-notification") {
+    void reflectionEngine.forceTrigger().then(async (sent) => {
+      const res = await statusResponse();
+      sendResponse({ sent, state: res.scheduler });
+    });
+    return true;
+  }
+
+  if (message.type === "reset-scheduler-timer") {
+    void reflectionEngine.resetTimer(message.seconds).then(async () => {
+      const res = await statusResponse();
+      sendResponse({ success: true, state: res.scheduler });
+    });
+    return true;
+  }
+
+  if (message.type === "update-scheduler-config") {
+    void reflectionEngine.updateConfig(message.config || {}).then(async () => {
+      await inactivityEngine.reloadConfig();
+      const res = await statusResponse();
+      sendResponse({ success: true, state: res.scheduler });
+    });
+    return true;
+  }
+
+  if (message.type === "submit-checkin" && message.payload) {
+    void handleSubmitCheckIn(message.payload).then(sendResponse);
+    return true;
+  }
+
+  if (message.type === "get-reflection-prompt") {
+    sendResponse(reflectionEngine.getPendingPrompt());
+    return true;
+  }
+
+  if (message.type === "skip-reflection-prompt") {
+    void reflectionEngine.skipPendingPrompt();
+    sendResponse({ success: true });
+    return true;
+  }
+
+  if (message.type === "get-inactivity-gap") {
+    sendResponse(inactivityEngine.getPendingGapContext());
+    return true;
+  }
+
+  if (message.type === "get-active-session" || message.type === "refresh-active-session") {
+    const session =
+      message.type === "refresh-active-session"
+        ? focusGuard.refreshSession()
+        : focusGuard.ready().then(() => focusGuard.getCurrentSession());
+    void session.then(sendResponse);
+    return true;
+  }
+
+  if (
+    ["session:started_local", "session:resumed_local", "session:paused_local"].includes(
+      message.type,
+    )
+  ) {
+    void focusGuard.ready().then(() => {
+      if (message.session) focusGuard.setSession(message.session);
+      else void focusGuard.refreshSession();
+      sendResponse({ success: true });
+    });
+    return true;
+  }
+
+  if (
+    message.type === "session:ending_local" ||
+    message.type === "session:end_failed_local"
+  ) {
+    const save =
+      message.type === "session:ending_local"
+        ? focusGuard.suppressEndedNotificationFor(message.sessionId)
+        : focusGuard.cancelLocalEnd(message.sessionId);
+    void save.then(() => sendResponse({ success: true }), () => sendResponse({ success: false }));
+    return true;
+  }
+
+  if (message.type === "session:ended_local") {
+    void focusGuard.ready().then(() => {
+      if (focusGuard.getCurrentSession()?.id === message.sessionId) {
+        focusGuard.setSession(null);
       }
       sendResponse({ success: true });
-      return true;
+    });
+    return true;
+  }
+
+  if (message.type === "focus-guard-action") {
+    const page = chrome.runtime.getURL("focus-guard.html");
+    const tabId = sender.tab?.id;
+    if (
+      tabId === undefined ||
+      !sender.url?.startsWith(page + "?") ||
+      !["swap", "close", "open"].includes(message.action)
+    ) {
+      return false;
     }
-    if (message.type === "session:paused_local") {
-      if (message.session) {
-        focusGuard.setSession(message.session);
-      } else {
-        void focusGuard.refreshSession();
-      }
-      sendResponse({ success: true });
-      return true;
-    }
-    if (message.type === "session:ending_local") {
-      // Intent pre-announcement: the popup is about to end this session via
-      // the API. The server will broadcast a `session:ended` echo back to us;
-      // that echo must not raise a notification since the popup is already
-      // taking the user to Reflect (or firing its own single notification).
-      // Recorded BEFORE the API call so no broadcast ordering can beat it.
-      focusGuard.suppressEndedNotificationFor(message.sessionId);
-      sendResponse({ success: true });
-      return true;
-    }
-    if (message.type === "session:ended_local") {
-      // Belt-and-braces: also suppress here in case the intent message was
-      // missed (e.g. background restarted mid-flow).
-      focusGuard.suppressEndedNotificationFor(message.sessionId);
-      focusGuard.setSession(null);
-      sendResponse({ success: true });
-      return true;
-    }
-    if (message.type === "focus-guard-swap") {
-      void focusGuard.handleSwap(message.tabId, message.targetUrl).then((success) => {
-        sendResponse({ success });
-      });
-      return true;
-    }
-    if (message.type === "focus-guard-close-tab") {
-      void focusGuard.handleCloseTab(message.tabId).then((success) => {
-        sendResponse({ success });
-      });
-      return true;
-    }
-    if (message.type === "focus-guard-allow-tab") {
-      void focusGuard.handleAllowTab(message.tabId, message.targetUrl).then((success) => {
-        sendResponse({ success });
-      });
-      return true;
-    }
-    if (message.type === "get-focus-guard-config") {
-      sendResponse(focusGuard.getConfig());
-      return true;
-    }
-    if (message.type === "update-focus-guard-config" && message.config) {
-      void focusGuard.updateConfig(message.config).then((config) => {
-        sendResponse({ success: true, config });
-      });
-      return true;
-    }
-    return false;
-  },
-);
+    void focusGuard
+      .ready()
+      .then(() => focusGuard.handleGuardAction(tabId, message.action))
+      .then((success) => sendResponse({ success }));
+    return true;
+  }
+
+  if (message.type === "get-focus-guard-config") {
+    void focusGuard.ready().then(() => sendResponse(focusGuard.getConfig()));
+    return true;
+  }
+
+  if (message.type === "update-focus-guard-config" && message.config) {
+    void focusGuard
+      .ready()
+      .then(() => focusGuard.updateConfig(message.config))
+      .then((config) => sendResponse({ success: true, config }));
+    return true;
+  }
+
+  return false;
+});

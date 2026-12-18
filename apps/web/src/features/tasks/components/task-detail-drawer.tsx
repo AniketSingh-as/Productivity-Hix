@@ -56,6 +56,8 @@ import {
 interface TaskDetailDrawerProps {
   task: Task | null;
   onClose: () => void;
+  /** "inline" renders a docked right-hand inspector (~380px) beside the task list. */
+  mode?: "overlay" | "inline";
 }
 
 const PRIORITIES: Array<{ label: string; value: TaskPriority }> = [
@@ -90,7 +92,7 @@ function CheckmarkIcon({ size = 14, className = "" }: { size?: number; className
   );
 }
 
-export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
+export function TaskDetailDrawer({ task, onClose, mode = "overlay" }: TaskDetailDrawerProps) {
   const taskId = task?.id ?? null;
   const { data: taskDetail } = useTaskDetail(taskId);
   const { data: activitySummary = [] } = useTaskActivity(taskId);
@@ -120,6 +122,7 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
   const [plannedDuration, setPlannedDuration] = useState<number | null>(null);
   const [durationInput, setDurationInput] = useState<string>("");
   const [goalId, setGoalId] = useState<string>("");
+  const [workDate, setWorkDate] = useState<string>("");
   const [dueDate, setDueDate] = useState<string>("");
   const [lastLoadedId, setLastLoadedId] = useState<string | null>(null);
   const [isSaved, setIsSaved] = useState(false);
@@ -131,8 +134,18 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
     status: "todo" as TaskStatus,
     plannedDuration: null as number | null,
     goalId: "",
+    workDate: "",
     dueDate: "",
   });
+
+  useEffect(() => {
+    if (!task) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [task, onClose]);
 
   // Inline reflection composer state: late entry per session, or amendment
   // of an existing debrief. Originals are always preserved server-side.
@@ -169,6 +182,7 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
     }
     if (task.id !== lastLoadedId) {
       const parsedDueDate = dueDateKey(task.dueAt) ?? "";
+      const parsedWorkDate = task.productiveDate ?? "";
       const initial = {
         title: task.title || "",
         description: task.description || "",
@@ -176,6 +190,7 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
         status: task.status || "todo",
         plannedDuration: task.plannedDurationMinutes ?? null,
         goalId: task.goalId || "",
+        workDate: parsedWorkDate,
         dueDate: parsedDueDate,
       };
       setTitle(initial.title);
@@ -185,6 +200,7 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
       setPlannedDuration(initial.plannedDuration);
       setDurationInput(initial.plannedDuration != null ? String(initial.plannedDuration) : "");
       setGoalId(initial.goalId);
+      setWorkDate(initial.workDate);
       setDueDate(initial.dueDate);
       setBaseline(initial);
       setLastLoadedId(task.id);
@@ -217,6 +233,7 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
         }
       };
       const detailDue = dueDateKey(taskDetail.dueAt) ?? "";
+      const detailWork = taskDetail.productiveDate ?? "";
       const detailPlanned = taskDetail.plannedDurationMinutes ?? null;
       adopt("title", title, taskDetail.title || "", (v) => setTitle(String(v)));
       adopt("description", description, taskDetail.description || "", (v) =>
@@ -229,6 +246,7 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
         setStatus(v as TaskStatus),
       );
       adopt("goalId", goalId, taskDetail.goalId || "", (v) => setGoalId(String(v)));
+      adopt("workDate", workDate, detailWork, (v) => setWorkDate(String(v)));
       adopt("dueDate", dueDate, detailDue, (v) => setDueDate(String(v)));
       if (
         plannedDuration === prev.plannedDuration &&
@@ -317,6 +335,7 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
     priority !== baseline.priority ||
     plannedDuration !== baseline.plannedDuration ||
     (goalId || "") !== (baseline.goalId || "") ||
+    (workDate || "") !== (baseline.workDate || "") ||
     (dueDate || "") !== (baseline.dueDate || "");
 
   const handleSaveAll = () => {
@@ -336,18 +355,9 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
     const saveStatus = status;
     const savePriority = priority;
     const saveDueAt = dueDate ? new Date(`${dueDate}T23:59:59`).toISOString() : null;
-    // Keep schedule <= deadline: moving a deadline earlier must pull a
-    // future `productiveDate` forward too, otherwise the task keeps a
-    // productiveDate > dueAt and (before the scope fix) never surfaces in
-    // Today/Overdue. Clearing the deadline leaves the schedule untouched.
-    const currentSchedule = currentTask.productiveDate ?? null;
+    const saveWorkDate = workDate ? workDate : null;
     const saveProductiveDate =
-      dueDate &&
-      (currentSchedule == null ||
-        currentSchedule > dueDate ||
-        (currentSchedule < localToday && dueDate >= localToday))
-        ? dueDate
-        : currentSchedule;
+      saveWorkDate && dueDate && saveWorkDate > dueDate ? dueDate : saveWorkDate;
 
     updateTaskMutation.mutate(
       {
@@ -372,20 +382,17 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
             priority: savePriority,
             plannedDuration: savePlannedDuration,
             goalId: saveGoalId || "",
+            workDate: saveProductiveDate || "",
             dueDate: dueDate || "",
           });
           setIsSaved(true);
-          onClose(); // Close the drawer immediately after saving
         },
       },
     );
   };
 
   const handleDelete = () => {
-    setConfirmingDelete("task");
-  };
-
-  const handleConfirmDeleteTask = () => {
+    if (deleteTaskMutation.isPending) return;
     deleteTaskMutation.mutate(currentTask.id, {
       onSuccess: () => {
         setConfirmingDelete(null);
@@ -401,41 +408,64 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
     });
   };
 
-  return (
-    <div className="fixed inset-0 z-50 overflow-hidden flex justify-end">
-      {/* Backdrop */}
+  const inspectorPanel = (
       <div
-        className="fixed inset-0 bg-black/40 backdrop-blur-xs transition-opacity animate-in fade-in duration-200"
-        onClick={onClose}
-      />
-
-      {/* Surface 2 Drawer Body */}
-      <div className="relative w-full max-w-xl bg-bg-card border-l border-border-subtle shadow-2xl h-full flex flex-col z-10 animate-in slide-in-from-right duration-200 text-text-primary">
+        role={mode === "overlay" ? "dialog" : "complementary"}
+        aria-modal={mode === "overlay" ? "true" : undefined}
+        aria-label={`Inspector: ${currentTask.title}`}
+        className={
+          mode === "inline"
+            ? "w-full h-full bg-tasks-sidebar border-l border-tasks-edge flex flex-col text-tasks-text"
+            : "relative w-full max-w-[390px] bg-tasks-sidebar border-l border-tasks-edge shadow-2xl h-full flex flex-col z-10 text-tasks-text"
+        }
+      >
         {/* Header Bar */}
-        <div className="px-5 py-4 border-b border-border-subtle flex items-center justify-between gap-3 bg-bg-card">
+        <div className="px-4 py-3.5 border-b border-tasks-divider flex items-center justify-between gap-2 bg-tasks-sidebar shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            {/* Mark Done Checkbox */}
+            {/* One-tap Done Checkbox */}
             <button
               type="button"
-              onClick={() => setStatus(status === "done" ? "todo" : "done")}
+              onClick={() => {
+                const nextStatus: TaskStatus = status === "done" ? "todo" : "done";
+                setStatus(nextStatus);
+                updateTaskMutation.mutate({
+                  id: currentTask.id,
+                  input: { status: nextStatus },
+                });
+              }}
               className={`shrink-0 transition-transform active:scale-95 cursor-pointer ${
-                isDone ? "text-text-primary hover:text-text-primary" : "text-text-muted hover:text-text-primary"
+                isDone ? "text-tasks-done hover:opacity-80" : "text-tasks-muted hover:text-tasks-done"
               }`}
               title={isDone ? "Mark incomplete" : "Mark done"}
             >
               {isDone ? (
-                <CheckCircle2 size={20} className="fill-text-primary/20" />
+                <CheckCircle2 size={20} className="text-tasks-done" />
               ) : (
                 <Circle size={20} />
               )}
             </button>
 
-            <span className="text-xs font-semibold uppercase tracking-wider text-text-secondary font-mono">
+            <span className="text-xs font-semibold uppercase tracking-wider text-tasks-muted font-mono">
               Task Details
             </span>
           </div>
 
           <div className="flex items-center gap-2">
+            {/* Explicit Edit Button (focuses title/editor) */}
+            <button
+              type="button"
+              onClick={() => {
+                const el = document.getElementById("task-detail-title-input") as HTMLInputElement | null;
+                el?.focus();
+                el?.select();
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-tasks-text bg-tasks-card border border-tasks-edge hover:border-tasks-accent transition-colors cursor-pointer"
+              title="Edit task"
+            >
+              <Pencil size={12} />
+              <span>Edit</span>
+            </button>
+
             {/* Save Button */}
             <button
               type="button"
@@ -443,8 +473,8 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
               disabled={!title.trim() || updateTaskMutation.isPending || !isDirty}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
                 isDirty
-                  ? "bg-text-primary text-bg-default hover:opacity-90 shadow-xs"
-                  : "bg-bg-secondary text-text-muted border border-border-subtle cursor-not-allowed opacity-50"
+                  ? "bg-tasks-btn text-tasks-btn-text hover:brightness-105 shadow-xs"
+                  : "bg-tasks-card text-tasks-muted border border-tasks-edge cursor-not-allowed opacity-60"
               }`}
               title="Save task changes"
             >
@@ -455,15 +485,17 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
             <button
               type="button"
               onClick={handleDelete}
-              className="p-1.5 rounded-md text-text-muted hover:text-rose-500 hover:bg-bg-secondary transition-colors cursor-pointer"
+              className="p-1.5 rounded-md text-tasks-muted hover:text-tasks-late hover:bg-tasks-card-hover transition-colors cursor-pointer"
               title="Delete task"
+              aria-label="Delete task"
             >
               <Trash2 size={15} />
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-md text-text-muted hover:text-text-primary hover:bg-bg-secondary transition-colors cursor-pointer"
+              aria-label="Close task details"
+              className="p-1.5 rounded-md text-tasks-muted hover:text-tasks-text hover:bg-tasks-card-hover transition-colors cursor-pointer"
             >
               <X size={17} />
             </button>
@@ -471,24 +503,25 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6">
+        <div className="flex-1 overflow-y-auto p-5 space-y-5">
           {/* Title Editor */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-text-secondary">
+              <label className="text-xs font-semibold text-tasks-muted">
                 Title
               </label>
               {isDirty && (
-                <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">● Unsaved changes</span>
+                <span className="text-[11px] text-tasks-accent font-medium">● Unsaved changes</span>
               )}
             </div>
             <input
+              id="task-detail-title-input"
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleSaveAll()}
               placeholder="Task title..."
-              className="w-full bg-bg-secondary border border-border-subtle focus:border-border-hover rounded-lg p-2.5 text-sm sm:text-base font-semibold text-text-primary outline-none transition-colors"
+              className="w-full bg-tasks-card border border-tasks-edge focus:border-tasks-accent rounded-lg p-2.5 text-sm sm:text-base font-semibold text-tasks-text outline-none transition-colors"
             />
           </div>
 
@@ -605,7 +638,11 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
                 <Calendar size={16} className="text-text-muted shrink-0" />
                 <div className="min-w-0">
                   <div className="font-semibold text-text-primary">
-                    {dueDateStr ? `Due ${format(new Date(currentTask.dueAt!), "MMM d")}` : "Unscheduled in Backlog"}
+                    {dueDateStr
+                      ? `Due ${format(new Date(currentTask.dueAt!), "MMM d")}`
+                      : currentTask.productiveDate
+                      ? `Scheduled for ${format(new Date(`${currentTask.productiveDate}T12:00:00Z`), "MMM d")}`
+                      : "Unscheduled in Backlog"}
                   </div>
                   <div className="text-[11px] text-text-muted mt-0.5 truncate">
                     Not scheduled for today. Move to Today to execute now.
@@ -626,9 +663,9 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
           )}
 
           {/* Task History & Provenance Meta Bar */}
-          <div className="px-3.5 py-2.5 rounded-lg bg-bg-secondary/50 border border-border-subtle flex items-center justify-between gap-2 text-[11px] text-text-muted flex-wrap">
+          <div className="px-3.5 py-2.5 rounded-lg bg-tasks-card border border-tasks-edge flex items-center justify-between gap-2 text-[11px] text-tasks-muted flex-wrap">
             <div className="flex items-center gap-1.5">
-              <History size={12} className="text-text-muted shrink-0" />
+              <History size={12} className="text-tasks-muted shrink-0" />
               <span>
                 Created {createdDate} ({createdDaysAgo === 0 ? "Today" : `${createdDaysAgo}d ago`})
               </span>
@@ -643,16 +680,16 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
           </div>
 
           {/* Properties Grid */}
-          <div className="grid grid-cols-2 gap-3.5 p-4 rounded-xl bg-bg-secondary/40 border border-border-subtle">
+          <div className="grid grid-cols-2 gap-3.5 p-4 rounded-xl bg-tasks-card border border-tasks-edge">
             {/* Status Selector */}
             <div className="space-y-1">
-              <label className="text-xs font-medium text-text-secondary">
+              <label className="text-xs font-medium text-tasks-muted">
                 Status
               </label>
               <select
                 value={status}
                 onChange={(e) => setStatus(e.target.value as TaskStatus)}
-                className="w-full bg-bg-card border border-border-subtle rounded-md px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-border-hover cursor-pointer [&>option]:bg-bg-card [&>option]:text-text-primary"
+                className="w-full bg-tasks-canvas border border-tasks-edge rounded-md px-2.5 py-1.5 text-xs text-tasks-text outline-none focus:border-tasks-accent cursor-pointer [&>option]:bg-tasks-card [&>option]:text-tasks-text"
               >
                 {STATUSES.map((s) => (
                   <option key={s.value} value={s.value}>
@@ -664,13 +701,13 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
 
             {/* Priority Selector */}
             <div className="space-y-1">
-              <label className="text-xs font-medium text-text-secondary">
+              <label className="text-xs font-medium text-tasks-muted">
                 Priority
               </label>
               <select
                 value={priority}
                 onChange={(e) => setPriority(e.target.value as TaskPriority)}
-                className="w-full bg-bg-card border border-border-subtle rounded-md px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-border-hover cursor-pointer [&>option]:bg-bg-card [&>option]:text-text-primary"
+                className="w-full bg-tasks-canvas border border-tasks-edge rounded-md px-2.5 py-1.5 text-xs text-tasks-text outline-none focus:border-tasks-accent cursor-pointer [&>option]:bg-tasks-card [&>option]:text-tasks-text"
               >
                 {PRIORITIES.map((p) => (
                   <option key={p.value} value={p.value}>
@@ -680,27 +717,42 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
               </select>
             </div>
 
-            {/* Due Date Selector */}
+            {/* Work Date Selector */}
             <div className="space-y-1">
-              <label className="text-xs font-medium text-text-secondary flex items-center gap-1">
-                <Calendar size={11} className="text-text-muted" />
-                Due Date
+              <label className="text-xs font-medium text-tasks-muted flex items-center gap-1">
+                <Calendar size={11} className="text-tasks-muted" />
+                Work Date
+              </label>
+              <input
+                type="date"
+                value={workDate}
+                onChange={(e) => setWorkDate(e.target.value)}
+                className="w-full bg-tasks-canvas border border-tasks-edge rounded-md px-2.5 py-1.5 text-xs text-tasks-text outline-none focus:border-tasks-accent cursor-pointer"
+              />
+            </div>
+
+            {/* Due Date (Deadline) Selector */}
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-tasks-muted flex items-center gap-1">
+                <Calendar size={11} className="text-tasks-muted" />
+                Deadline
               </label>
               <input
                 type="date"
                 value={dueDate}
                 onChange={(e) => setDueDate(e.target.value)}
-                className="w-full bg-bg-card border border-border-subtle rounded-md px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-border-hover cursor-pointer"
+                className="w-full bg-tasks-canvas border border-tasks-edge rounded-md px-2.5 py-1.5 text-xs text-tasks-text outline-none focus:border-tasks-accent cursor-pointer"
               />
             </div>
 
             {/* Planned Focus */}
             <div className="space-y-1">
-              <label className="text-xs font-medium text-text-secondary flex items-center gap-1">
-                <Clock size={11} className="text-text-muted" />
+              <label className="text-xs font-medium text-tasks-muted flex items-center gap-1">
+                <Clock size={11} className="text-tasks-muted" />
                 Planned focus
               </label>
               <PlannedFocusPicker
+                variant="tasks"
                 value={plannedDuration}
                 onChange={(mins) => {
                   setPlannedDuration(mins);
@@ -710,20 +762,20 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
             </div>
 
             {/* Focus Time (Read-only, derived from sessions) */}
-            <div className="col-span-2 pt-2 border-t border-border-subtle/50 space-y-1.5">
+            <div className="col-span-2 pt-2 border-t border-tasks-divider space-y-1.5">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-text-secondary">
+                <span className="text-xs font-medium text-tasks-muted">
                   Focus time
                 </span>
-                <span className="text-xs font-mono font-medium text-text-primary">
+                <span className="text-xs font-mono font-medium text-tasks-text">
                   {actualMinutes > 0 ? `${formatDuration(actualMinutes)} logged` : "0m logged"}
                 </span>
               </div>
-              <p className="text-[10px] text-text-muted">
+              <p className="text-[10px] text-tasks-muted">
                 Actuals: {formatDuration(actualMinutes)} so far — estimate changes don&apos;t rewrite them.
               </p>
-              <div className="px-3 py-2 rounded-lg bg-bg-card border border-border-subtle flex items-center justify-between text-xs font-mono">
-                <span className="text-text-primary font-medium">
+              <div className="px-3 py-2 rounded-lg bg-tasks-canvas border border-tasks-edge flex items-center justify-between text-xs font-mono">
+                <span className="text-tasks-text font-medium">
                   {formatDuration(actualMinutes)}
                   {plannedDuration != null ? ` / ${formatDuration(plannedDuration)}` : " — unestimated"}
                 </span>
@@ -750,15 +802,15 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
             </div>
 
             {/* Daily Goal */}
-            <div className="col-span-2 pt-2 border-t border-border-subtle/50 space-y-1">
-              <label className="text-xs font-medium text-text-secondary flex items-center gap-1">
-                <Target size={11} className="text-text-muted" />
+            <div className="col-span-2 pt-2 border-t border-tasks-divider space-y-1">
+              <label className="text-xs font-medium text-tasks-muted flex items-center gap-1">
+                <Target size={11} className="text-tasks-muted" />
                 Daily goal
               </label>
               <select
                 value={goalId}
                 onChange={(e) => setGoalId(e.target.value)}
-                className="w-full bg-bg-card border border-border-subtle rounded-md px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-border-hover cursor-pointer [&>option]:bg-bg-card [&>option]:text-text-primary"
+                className="w-full bg-tasks-canvas border border-tasks-edge rounded-md px-2.5 py-1.5 text-xs text-tasks-text outline-none focus:border-tasks-accent cursor-pointer [&>option]:bg-tasks-card [&>option]:text-tasks-text"
               >
                 <option value="">Independent Task (No Goal)</option>
                 {/* Preserve past goal if goalId exists but not in today's active goals */}
@@ -778,8 +830,8 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
 
           {/* Notes & context */}
           <div className="space-y-1.5">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-text-secondary">
-              <FileText size={13} className="text-text-muted" />
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-tasks-muted">
+              <FileText size={13} className="text-tasks-muted" />
               <span>Notes & context</span>
             </div>
             <textarea
@@ -787,18 +839,18 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Add context, deliberate intention, or notes for this task..."
               rows={3}
-              className="w-full rounded-lg border border-border-subtle bg-bg-secondary/40 p-3 text-xs text-text-primary placeholder:text-text-muted outline-none focus:border-border-hover transition-colors resize-none leading-relaxed"
+              className="w-full rounded-lg border border-tasks-edge bg-tasks-card p-3 text-xs text-tasks-text placeholder:text-tasks-muted outline-none focus:border-tasks-accent transition-colors resize-none leading-relaxed"
             />
           </div>
 
-          {/* Focus Sessions */}
-          <div className="space-y-3 pt-1">
-            <div className="flex items-center justify-between">
+          {/* Focus Sessions Disclosure */}
+          <details open={Boolean(activeSession)} className="group/sec space-y-3 pt-2 border-t border-border-subtle">
+            <summary className="list-none flex items-center justify-between cursor-pointer py-1">
               <div className="flex items-center gap-2">
                 <Layers size={13} className="text-text-muted" />
-                <h3 className="text-xs font-semibold text-text-secondary uppercase tracking-wider">
+                <span className="text-xs font-semibold text-text-secondary uppercase tracking-wider">
                   Focus sessions
-                </h3>
+                </span>
                 <span className="text-xs font-mono text-text-muted bg-bg-secondary px-1.5 py-0.2 rounded border border-border-subtle">
                   {sessions.length}
                 </span>
@@ -807,7 +859,10 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
               {!activeSession && !isDone && (
                 <button
                   type="button"
-                  onClick={() => startSessionMutation.mutate(currentTask.id)}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    startSessionMutation.mutate(currentTask.id);
+                  }}
                   disabled={startSessionMutation.isPending}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-bg-secondary border border-border-subtle text-xs font-medium text-text-primary hover:border-border-hover transition-colors cursor-pointer"
                 >
@@ -815,7 +870,7 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
                   <span>Start Focus</span>
                 </button>
               )}
-            </div>
+            </summary>
 
             {/* Active / Paused Session Callout */}
             {activeSession && (
@@ -1012,16 +1067,16 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
                 })}
               </div>
             )}
-          </div>
+          </details>
 
-          {/* OBSERVED ACTIVITY SECTION */}
-          <div className="space-y-3 pt-1">
-            <div className="flex items-center justify-between">
+          {/* OBSERVED ACTIVITY DISCLOSURE */}
+          <details className="space-y-3 pt-2 border-t border-border-subtle">
+            <summary className="list-none flex items-center justify-between cursor-pointer py-1">
               <div className="flex items-center gap-2">
                 <Activity size={13} className="text-text-muted" />
-                <h3 className="text-xs font-semibold text-text-secondary uppercase tracking-wider">
+                <span className="text-xs font-semibold text-text-secondary uppercase tracking-wider">
                   Observed activity
-                </h3>
+                </span>
               </div>
 
               <Link
@@ -1030,7 +1085,7 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
               >
                 <span>View Timeline →</span>
               </Link>
-            </div>
+            </summary>
 
             <div className="p-4 rounded-xl bg-bg-secondary/30 border border-border-subtle space-y-3">
               <p className="text-xs text-text-muted leading-relaxed">
@@ -1091,20 +1146,20 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
                 </div>
               )}
             </div>
-          </div>
+          </details>
 
-          {/* SCHEDULE HISTORY (append-only reschedule audit) */}
+          {/* SCHEDULE HISTORY DISCLOSURE */}
           {scheduleHistory.length > 0 && (
-            <div className="space-y-3 pt-1">
-              <div className="flex items-center gap-2">
+            <details className="space-y-3 pt-2 border-t border-border-subtle">
+              <summary className="list-none flex items-center gap-2 cursor-pointer py-1">
                 <History size={13} className="text-text-muted" />
-                <h3 className="text-xs font-semibold text-text-secondary uppercase tracking-wider">
+                <span className="text-xs font-semibold text-text-secondary uppercase tracking-wider">
                   Schedule history
-                </h3>
+                </span>
                 <span className="text-xs font-mono text-text-muted bg-bg-secondary px-1.5 py-0.2 rounded border border-border-subtle">
                   {scheduleHistory.length}
                 </span>
-              </div>
+              </summary>
 
               <div className="p-4 rounded-xl bg-bg-secondary/30 border border-border-subtle space-y-3">
                 <p className="text-xs text-text-muted leading-relaxed">
@@ -1126,22 +1181,22 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
                   ))}
                 </div>
               </div>
-            </div>
+            </details>
           )}
 
-          {/* FOCUS REFLECTIONS */}
-          <div className="space-y-3 pt-1">
-            <div className="flex items-center justify-between">
+          {/* FOCUS REFLECTIONS DISCLOSURE */}
+          <details className="space-y-3 pt-2 border-t border-border-subtle">
+            <summary className="list-none flex items-center justify-between cursor-pointer py-1">
               <div className="flex items-center gap-2">
                 <MessageSquare size={13} className="text-text-muted" />
-                <h3 className="text-xs font-semibold text-text-secondary uppercase tracking-wider">
+                <span className="text-xs font-semibold text-text-secondary uppercase tracking-wider">
                   Focus reflections
-                </h3>
+                </span>
                 <span className="text-xs font-mono text-text-muted bg-bg-secondary px-1.5 py-0.2 rounded border border-border-subtle">
                   {checkIns.length}
                 </span>
               </div>
-            </div>
+            </summary>
 
             <div className="p-4 rounded-xl bg-bg-secondary/30 border border-border-subtle space-y-3">
               <p className="text-xs text-text-muted leading-relaxed">
@@ -1249,37 +1304,28 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
                 </div>
               )}
             </div>
-          </div>
+          </details>
         </div>
 
-        {/* Footer info (actions removed per request) */}
-        <div className="px-5 py-3.5 border-t border-border-subtle bg-bg-card flex items-center justify-between gap-3">
-          <div className="flex flex-col text-[11px] text-text-muted">
+        {/* Footer provenance */}
+        <div className="px-4 py-3 border-t border-tasks-divider bg-tasks-sidebar flex items-center justify-between gap-3 shrink-0">
+          <div className="flex flex-col text-[11px] text-tasks-muted">
             {formatTaskProvenance(currentTask).map((t) => (
-              <span key={t} className={t.startsWith("Completed:") ? "text-text-primary" : undefined}>
+              <span key={t} className={t.startsWith("Completed:") ? "text-tasks-text" : undefined}>
                 {t}
               </span>
             ))}
           </div>
         </div>
       </div>
+  );
 
+  const modals = (
+    <>
       <FocusReflectionModal
         isOpen={Boolean(reflectionSession)}
         onClose={() => setReflectionSession(null)}
         session={reflectionSession}
-      />
-
-      <ConfirmDiscardModal
-        isOpen={confirmingDelete === "task"}
-        onConfirm={handleConfirmDeleteTask}
-        onCancel={() => setConfirmingDelete(null)}
-        isPending={deleteTaskMutation.isPending}
-        title="Delete this task?"
-        description="This will permanently remove the task and its associations. This action cannot be undone."
-        confirmLabel="Delete Task"
-        pendingLabel="Deleting..."
-        cancelLabel="Keep Task"
       />
 
       <ConfirmDiscardModal
@@ -1293,6 +1339,26 @@ export function TaskDetailDrawer({ task, onClose }: TaskDetailDrawerProps) {
         pendingLabel="Deleting..."
         cancelLabel="Keep Session"
       />
+    </>
+  );
+
+  if (mode === "inline") {
+    return (
+      <>
+        {inspectorPanel}
+        {modals}
+      </>
+    );
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 overflow-hidden flex justify-end">
+      <div
+        className="fixed inset-0 bg-black/30 transition-opacity duration-150"
+        onClick={onClose}
+      />
+      {inspectorPanel}
+      {modals}
     </div>
   );
 }

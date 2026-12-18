@@ -81,7 +81,7 @@ function PairDeviceContent() {
 
             <button
               onClick={() => router.push("/")}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-[var(--radius-sm)] bg-accent-default py-2.5 text-xs font-medium text-white transition hover:bg-accent-hover cursor-pointer"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-[8px] bg-[var(--accent-cta)] text-[var(--accent-foreground)] py-2.5 text-xs font-medium transition hover:opacity-90 cursor-pointer"
             >
               Open Dashboard <ArrowRight size={14} />
             </button>

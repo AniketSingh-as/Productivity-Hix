@@ -30,6 +30,13 @@ export function useStartTaskSessionMutation() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: taskQueries.lists() });
       queryClient.invalidateQueries({ queryKey: sessionQueries.all() });
+      queryClient.invalidateQueries({ queryKey: sessionQueries.active().queryKey });
+    },
+    onError: () => {
+      // Reconcile immediately on 409 conflict or stale active-session state
+      queryClient.invalidateQueries({ queryKey: sessionQueries.active().queryKey });
+      queryClient.invalidateQueries({ queryKey: sessionQueries.all() });
+      queryClient.invalidateQueries({ queryKey: taskQueries.lists() });
     },
   });
 }
@@ -41,6 +48,13 @@ export function useEndTaskSessionMutation() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: taskQueries.lists() });
       queryClient.invalidateQueries({ queryKey: sessionQueries.all() });
+      queryClient.invalidateQueries({ queryKey: sessionQueries.active().queryKey });
+    },
+    onError: () => {
+      // Reconcile immediately on 409 conflict or stale active-session state
+      queryClient.invalidateQueries({ queryKey: sessionQueries.active().queryKey });
+      queryClient.invalidateQueries({ queryKey: sessionQueries.all() });
+      queryClient.invalidateQueries({ queryKey: taskQueries.lists() });
     },
   });
 }
@@ -110,6 +124,13 @@ export function useDeleteSessionMutation() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: taskQueries.lists() });
       queryClient.invalidateQueries({ queryKey: sessionQueries.all() });
+      queryClient.invalidateQueries({ queryKey: sessionQueries.active().queryKey });
+    },
+    onError: () => {
+      // Reconcile immediately on 409 conflict or stale active-session state
+      queryClient.invalidateQueries({ queryKey: sessionQueries.active().queryKey });
+      queryClient.invalidateQueries({ queryKey: sessionQueries.all() });
+      queryClient.invalidateQueries({ queryKey: taskQueries.lists() });
     },
   });
 }

@@ -16,11 +16,17 @@ export function getWebSocketBaseUrl(): string {
 
 export class ApiClientError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  details?: Record<string, unknown>;
+  constructor(message: string, status: number, details?: Record<string, unknown>) {
     super(message);
     this.name = "ApiClientError";
     this.status = status;
+    this.details = details;
   }
+}
+
+export function isAuthError(error: unknown): boolean {
+  return error instanceof ApiClientError && (error.status === 401 || error.status === 403);
 }
 
 /**
@@ -73,7 +79,8 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
       const errorBody = await response.json().catch(() => null);
       throw new ApiClientError(
         errorBody?.error ?? `API request failed (${response.status})`,
-        response.status
+        response.status,
+        errorBody && typeof errorBody === "object" ? (errorBody as Record<string, unknown>) : undefined,
       );
     }
     return response.json() as Promise<T>;
@@ -84,4 +91,19 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
 
 export function jsonBody(body: unknown, method: "POST" | "PUT" | "PATCH" | "DELETE" = "POST"): RequestInit {
   return { method, body: JSON.stringify(body) };
+}
+
+export interface AuthMeResponse {
+  authenticated: boolean;
+  user: {
+    id: string;
+    displayName: string | null;
+    avatarUrl: string | null;
+    createdAt: string;
+  };
+  providers: Array<{ id: string; configured: boolean; name?: string }>;
+}
+
+export function getAuthMe(): Promise<AuthMeResponse> {
+  return apiFetch<AuthMeResponse>("/api/auth/me");
 }

@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { ApiTelemetryClient } from "./api/client";
+import { ApiTelemetryClient, getConfiguredDevUserId } from "./api/client";
 import { DevicePairingManager } from "./auth/device-pairing";
 import { DurableQueue } from "./queue/durable-queue";
 import { BridgeStatusTracker } from "./status/status";
@@ -25,7 +25,7 @@ async function runNativeHost(pairing: DevicePairingManager) {
       const raw = buffer.subarray(4, length + 4).toString("utf8");
       buffer = buffer.subarray(length + 4);
       try {
-        const request = JSON.parse(raw) as { type?: string };
+        JSON.parse(raw);
         nativeReply({ connected: true, paired: pairing.isPaired(), version: VERSION });
       } catch {
         nativeReply({ connected: true, paired: pairing.isPaired(), version: VERSION });
@@ -36,7 +36,7 @@ async function runNativeHost(pairing: DevicePairingManager) {
 
 async function runAgent() {
   const pairing = new DevicePairingManager();
-  if (process.argv.includes("--pair")) await pairing.pairDevice("ProductiveHix Desktop Agent");
+  if (process.argv.includes("--pair")) await pairing.pairDevice("ProductiveHix Desktop Agent", true);
 
   const queue = new DurableQueue();
   const api = new ApiTelemetryClient({ deviceToken: pairing.getDeviceToken() });
@@ -74,7 +74,7 @@ async function runAgent() {
     const installationId = pairing.getInstallationId();
 
     // Ingest exclusively from ActivityWatch REST
-    const awAvailable = await awEngine.isHealthy();
+    const awAvailable = await checkActivityWatch();
     if (awAvailable) {
       const awEvents: DesktopActivityEvent[] = await awEngine.sync(installationId);
       if (awEvents.length > 0) {
@@ -85,7 +85,7 @@ async function runAgent() {
     status.update({ queueSize: queue.size(), apiReachable: await api.isReachable(), devicePaired: pairing.isPaired() });
 
     // Upload pending batches to Express API via HTTPS
-    while (status.getStatus().apiReachable && (pairing.isPaired() || process.env.PRODUCTIVEHIX_DEV_USER_ID)) {
+    while (status.getStatus().apiReachable && (pairing.isPaired() || getConfiguredDevUserId())) {
       const pending = queue.peek(100);
       if (!pending.length) break;
       const batch: TelemetryBatch = { installationId, source: "desktop", sentAt: new Date().toISOString(), events: pending };
@@ -108,8 +108,8 @@ async function runAgent() {
   }
 }
 
-const pairingForNativeHost = new DevicePairingManager();
 if (process.argv.includes("--native-host")) {
+  const pairingForNativeHost = new DevicePairingManager();
   void runNativeHost(pairingForNativeHost);
 } else {
   void runAgent().catch((error) => { console.error("Desktop Agent failed:", error); process.exitCode = 1; });

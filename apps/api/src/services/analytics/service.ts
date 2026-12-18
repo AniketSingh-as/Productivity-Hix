@@ -4,18 +4,23 @@ import {
   extractDayFeatures,
   extractSessionFeatures,
   productivityPatterns,
+  summarizeActivity,
   type DayFeatures,
   type DayTaskInput,
 } from "@repo/analytics";
-import type { CheckIn } from "@repo/types";
+import { resolveProductiveDay, type CheckIn } from "@repo/types";
 import { getDb } from "../../lib/prisma";
-import { activityInRange, activitySummary, localDayRange } from "../activity/service";
+import {
+  activityInRange,
+  productiveDayRange,
+  resolveUserDaySchedule,
+} from "../activity/service";
 
 export interface DailyAnalyticsResult {
   date: string;
   features: DayFeatures;
   // Backward compatibility fields for legacy UI consumers:
-  activity: Awaited<ReturnType<typeof activitySummary>>;
+  activity: ReturnType<typeof summarizeActivity>;
   taskCompletionRate: number;
   checkIns: number;
   patterns: ReturnType<typeof productivityPatterns>;
@@ -25,24 +30,30 @@ export async function dailyAnalytics(
   userId: string,
   date?: string,
   timezone?: string,
+  boundary?: string,
 ): Promise<DailyAnalyticsResult> {
-  const range = localDayRange(date, timezone);
-  const targetDate = range.from.toISOString().slice(0, 10);
+  const schedule = await resolveUserDaySchedule(userId, timezone, boundary);
+  const range = productiveDayRange(date, schedule.timezone, schedule.boundary);
+  const targetDate = resolveProductiveDay(date ?? new Date(), {
+    timezone: schedule.timezone,
+    boundary: schedule.boundary,
+  });
 
-  const [activity, tasks, checkInRecords, events] = await Promise.all([
-    activitySummary(userId, range.from, range.to),
+  const [events, tasks, checkInRecords] = await Promise.all([
+    activityInRange(userId, range.from, range.to),
     getDb().task.findMany({
       where: {
         userId,
         createdAt: { lt: range.to },
-        OR: [{ completedAt: { gte: range.from } }, { status: { not: "cancelled" } }],
+        status: { not: "cancelled" },
       },
     }),
     getDb().checkIn.findMany({
       where: { userId, createdAt: { gte: range.from, lt: range.to } },
     }),
-    activityInRange(userId, range.from, range.to),
   ]);
+
+  const activity = summarizeActivity(events);
 
   // Canonical Phase 2 feature extraction pipeline
   const checkInModels: CheckIn[] = checkInRecords.map((c) => ({
@@ -72,22 +83,35 @@ export async function dailyAnalytics(
     outcome: c.outcome ?? null,
   }));
 
-  // Canonical check-in feature extraction
   checkInModels.map((c) => extractCheckInFeatures(c, events));
 
-  // Canonical sessionization & session feature extraction
   const sessions = deriveSessions(events);
   const sessionFeatures = sessions.map((s) => extractSessionFeatures(s, events));
 
-  // Canonical task input normalization
-  const taskInputs: DayTaskInput[] = tasks.map((t) => ({
+  // Filter tasks cleanly to the active productive day scope + completion interval
+  const relevantTasks = tasks.filter((t) => {
+    const doneAtMs = t.completedAt ? t.completedAt.getTime() : null;
+    const completedInWindow =
+      t.status === "done" &&
+      doneAtMs !== null &&
+      doneAtMs >= range.from.getTime() &&
+      doneAtMs < range.to.getTime();
+    if (completedInWindow) return true;
+    if (t.status === "done") return false;
+    if (t.productiveDate) return t.productiveDate === targetDate;
+    return t.createdAt.getTime() >= range.from.getTime() && t.createdAt.getTime() < range.to.getTime();
+  });
+
+  const taskInputs: DayTaskInput[] = relevantTasks.map((t) => ({
     status: t.status as DayTaskInput["status"],
     createdAt: t.createdAt.toISOString(),
+    completedAt: t.completedAt ? t.completedAt.toISOString() : null,
   }));
 
-  // Canonical day-level feature extraction
   const dayFeatures = extractDayFeatures({
     date: targetDate,
+    dayOptions: { timezone: schedule.timezone, boundary: schedule.boundary },
+    completedWindow: { start: range.from, end: range.end },
     sessionFeatures,
     tasks: taskInputs,
     checkIns: checkInModels,
@@ -96,12 +120,9 @@ export async function dailyAnalytics(
   return {
     date: targetDate,
     features: dayFeatures,
-    // --- BACKWARD COMPATIBILITY ADAPTERS ---
-    // Preserved strictly for existing legacy UI consumers; not to be used by modern analytical detectors.
     activity,
     taskCompletionRate: dayFeatures.taskCompletionRate,
     checkIns: dayFeatures.checkInCount,
     patterns: productivityPatterns(events),
   };
 }
-

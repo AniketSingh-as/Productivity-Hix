@@ -38,8 +38,13 @@ export function AIView() {
 
   const messages = detail.data?.messages ?? [];
   const isGenerating = Boolean(chat.streamingMessageId);
+  const isGeneratingSelected = Boolean(
+    chat.streamingMessageId &&
+      selectedId &&
+      chat.streamingConversationId === selectedId,
+  );
   const streamingMessage = useMemo<ConversationMessage | null>(() => {
-    if (!chat.streamingMessageId) return null;
+    if (!isGeneratingSelected || !chat.streamingMessageId) return null;
     return {
       id: `${chat.streamingMessageId}:streaming`,
       role: "assistant",
@@ -49,7 +54,7 @@ export function AIView() {
       finishReason: null,
       createdAt: new Date().toISOString(),
     };
-  }, [chat.streamingMessageId, chat.streamingText]);
+  }, [chat.streamingMessageId, chat.streamingText, isGeneratingSelected]);
 
   useEffect(() => {
     shouldFollowTranscriptRef.current = true;
@@ -189,7 +194,7 @@ export function AIView() {
             <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col justify-end gap-6 pb-4">
             {detail.isPending && <div className="py-12 text-center text-sm text-text-muted">Loading conversation…</div>}
             {detail.isError && <div role="alert" className="rounded-xl border border-border-subtle bg-bg-card p-5 text-sm text-text-secondary">This conversation could not be loaded. Select another conversation or start a new one.</div>}
-            {!detail.isPending && !detail.isError && messages.length === 0 && !isGenerating && (
+            {!detail.isPending && !detail.isError && messages.length === 0 && !isGeneratingSelected && (
               <div className="m-auto w-full max-w-2xl py-10 text-center">
                 <div className="mx-auto mb-5 grid h-12 w-12 place-items-center rounded-2xl bg-accent-default/15 text-accent-default"><Sparkles size={22} /></div>
                 <h2 className="text-2xl font-semibold tracking-tight text-text-primary">What can I help you think through?</h2>

@@ -1,4 +1,4 @@
-import type { CheckIn, Task } from "@repo/types";
+import { resolveProductiveDay, type CheckIn, type ProductiveDayOptions, type Task } from "@repo/types";
 import { taskCompletionRate } from "../productivity/metrics";
 import type { SessionFeatures } from "./session";
 
@@ -17,10 +17,12 @@ export interface DayFeatures {
   checkInCount: number;
 }
 
-export type DayTaskInput = Pick<Task, "status"> & Partial<Pick<Task, "createdAt">>;
+export type DayTaskInput = Pick<Task, "status"> & Partial<Pick<Task, "createdAt" | "completedAt">>;
 
 export interface DayFeatureInput {
   date: string;
+  dayOptions?: ProductiveDayOptions;
+  completedWindow?: { start: Date; end: Date };
   sessionFeatures?: SessionFeatures[];
   tasks?: DayTaskInput[];
   checkIns?: CheckIn[];
@@ -30,7 +32,7 @@ export interface DayFeatureInput {
  * Extracts canonical day-level measurement features.
  */
 export function extractDayFeatures(input: DayFeatureInput): DayFeatures {
-  const { date, sessionFeatures = [], tasks = [], checkIns = [] } = input;
+  const { date, dayOptions, completedWindow, sessionFeatures = [], tasks = [], checkIns = [] } = input;
 
   const totalSessionCount = sessionFeatures.length;
   const totalSessionDurationSeconds = sessionFeatures.reduce((sum, s) => sum + s.durationSeconds, 0);
@@ -44,11 +46,23 @@ export function extractDayFeatures(input: DayFeatureInput): DayFeatures {
   const longestSessionDurationSeconds =
     totalSessionCount > 0 ? Math.max(...sessionFeatures.map((s) => s.durationSeconds)) : 0;
 
-  const completedTaskCount = tasks.filter((t) => t.status === "done").length;
+  const completedTaskCount = tasks.filter((t) => {
+    if (t.status !== "done") return false;
+    if (completedWindow) {
+      if (!t.completedAt) return false;
+      const doneMs = Date.parse(t.completedAt);
+      if (Number.isNaN(doneMs)) return false;
+      return doneMs >= completedWindow.start.getTime() && doneMs < completedWindow.end.getTime();
+    }
+    return true;
+  }).length;
   const createdTaskCount = tasks.filter((t) => {
     if (!t.createdAt) return false;
     const ms = Date.parse(t.createdAt);
     if (Number.isNaN(ms)) return false;
+    if (dayOptions?.timezone || dayOptions?.boundary) {
+      return resolveProductiveDay(ms, dayOptions) === date;
+    }
     return new Date(ms).toISOString().slice(0, 10) === date;
   }).length;
   const rate = taskCompletionRate(tasks);

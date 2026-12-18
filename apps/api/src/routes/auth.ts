@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { requireAuth, userIdFrom } from "../middleware/auth";
 import { isDevAuthAllowed } from "../middleware/dev-auth";
-import { env } from "../config/env";
+import { getDb } from "../lib/prisma";
 import { authConfiguration, ensureUser } from "../services/auth/service";
 import {
   createDeviceAuthorization,
@@ -102,6 +102,95 @@ authRouter.post("/extension/dev-token", async (request, response, next) => {
     const credentials = await createExtensionDevToken({ installationId, clientName, browser });
     console.log(`[DEV AUTH] Generated extension device token for installation: ${installationId}`);
     response.json(credentials);
+  } catch (error) {
+    next(error);
+  }
+});
+
+authRouter.get("/devices", requireAuth, async (request, response, next) => {
+  try {
+    const userId = userIdFrom(request);
+    const db = getDb();
+    const [desktopDevices, browserInstallations] = await Promise.all([
+      db.desktopDevice.findMany({
+        where: { userId },
+        select: {
+          id: true,
+          name: true,
+          hostname: true,
+          platform: true,
+          osVersion: true,
+          lastActiveAt: true,
+          createdAt: true,
+        },
+        orderBy: { lastActiveAt: "desc" },
+      }),
+      db.browserInstallation.findMany({
+        where: { userId },
+        select: {
+          id: true,
+          browser: true,
+          extensionVersion: true,
+          lastActiveAt: true,
+          createdAt: true,
+        },
+        orderBy: { lastActiveAt: "desc" },
+      }),
+    ]);
+
+    response.json({
+      desktopDevices: desktopDevices.map((d) => ({
+        ...d,
+        lastActiveAt: d.lastActiveAt ? d.lastActiveAt.toISOString() : null,
+        createdAt: d.createdAt.toISOString(),
+      })),
+      browserInstallations: browserInstallations.map((b) => ({
+        id: b.id,
+        name: `${b.browser} extension`,
+        browser: b.browser,
+        version: b.extensionVersion,
+        lastSeenAt: b.lastActiveAt ? b.lastActiveAt.toISOString() : null,
+        lastActiveAt: b.lastActiveAt ? b.lastActiveAt.toISOString() : null,
+        createdAt: b.createdAt.toISOString(),
+      })),
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+authRouter.delete("/devices/:kind/:id", requireAuth, async (request, response, next) => {
+  try {
+    const userId = userIdFrom(request);
+    const kind = String(request.params.kind);
+    const id = String(request.params.id);
+    const db = getDb();
+
+    if (kind === "desktop") {
+      const deleted = await db.desktopDevice.deleteMany({
+        where: { id, userId },
+      });
+      if (deleted.count === 0) {
+        response.status(404).json({ error: "Desktop device not found" });
+        return;
+      }
+      response.json({ revoked: true, kind, id });
+      return;
+    }
+
+    if (kind === "browser") {
+      const deleted = await db.browserInstallation.deleteMany({
+        where: { id, userId },
+      });
+      if (deleted.count === 0) {
+        response.status(404).json({ error: "Browser installation not found" });
+        return;
+      }
+      response.json({ revoked: true, kind, id });
+      return;
+    }
+
+    response.status(400).json({ error: "Device kind must be 'desktop' or 'browser'" });
   } catch (error) {
     next(error);
   }

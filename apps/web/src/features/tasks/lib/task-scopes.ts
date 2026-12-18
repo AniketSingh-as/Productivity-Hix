@@ -1,4 +1,4 @@
-import type { Task } from "@repo/types";
+import type { ProductiveDayOptions, Task } from "@repo/types";
 import { resolveProductiveDay } from "@repo/types";
 
 /**
@@ -47,11 +47,14 @@ export function resolveTargetDate(planDate: string | null | undefined, localToda
  * @param dueAt ISO timestamp deadline, or null.
  * @returns YYYY-MM-DD productive-day key, or null when no deadline.
  */
-export function dueDateKey(dueAt: string | null | undefined): string | null {
+export function dueDateKey(
+  dueAt: string | null | undefined,
+  dayOptions?: ProductiveDayOptions,
+): string | null {
   if (!dueAt) return null;
   const d = new Date(dueAt);
   if (Number.isNaN(d.getTime())) return null;
-  return resolveProductiveDay(d);
+  return resolveProductiveDay(d, dayOptions);
 }
 
 /**
@@ -60,21 +63,29 @@ export function dueDateKey(dueAt: string | null | undefined): string | null {
  * deadline is never hidden behind a later scheduled date). If only one is
  * present, that date is used.
  */
-export function effectiveScheduleKey(task: Task): string | null {
-  const due = dueDateKey(task.dueAt);
+export function effectiveScheduleKey(
+  task: Task,
+  dayOptions?: ProductiveDayOptions,
+): string | null {
+  const due = dueDateKey(task.dueAt, dayOptions);
   if (task.productiveDate && due) {
     return task.productiveDate < due ? task.productiveDate : due;
   }
   return task.productiveDate ?? due ?? null;
 }
 
-export function isTodayTask(task: Task, targetDate: string, todayGoalIds: Set<string>): boolean {
+export function isTodayTask(
+  task: Task,
+  targetDate: string,
+  todayGoalIds: Set<string>,
+  dayOptions?: ProductiveDayOptions,
+): boolean {
   if (task.hasActiveSession) return true;
   // Deadline wins over schedule: a task due today must surface in Today even
   // when its `productiveDate` still points at a future day (e.g. due edited
   // from Oct 1 → Sep 30 while scheduled day lagged behind). Without this,
   // due-date edits in Backlog never promote to Today and the task looks stuck.
-  const due = dueDateKey(task.dueAt);
+  const due = dueDateKey(task.dueAt, dayOptions);
   if (due !== null && due === targetDate) return true;
   // An explicit future schedule wins over goal linkage only (not over the
   // deadline checked above). Without this, a task parked for Oct 2 but linked
@@ -86,7 +97,12 @@ export function isTodayTask(task: Task, targetDate: string, todayGoalIds: Set<st
   return false;
 }
 
-export function isOverdueTask(task: Task, targetDate: string, todayGoalIds: Set<string>): boolean {
+export function isOverdueTask(
+  task: Task,
+  targetDate: string,
+  todayGoalIds: Set<string>,
+  dayOptions?: ProductiveDayOptions,
+): boolean {
   if (task.status === "done" || task.status === "cancelled") return false;
   if (task.hasActiveSession) return false;
   // A past deadline is overdue even when the scheduled day still points at
@@ -94,7 +110,7 @@ export function isOverdueTask(task: Task, targetDate: string, todayGoalIds: Set<
   // that did not realign the schedule). Otherwise such tasks sink into
   // Upcoming forever with no reschedule affordance. A task already scheduled
   // for today stays in Today ("rolled over to today"), not Overdue.
-  const due = dueDateKey(task.dueAt);
+  const due = dueDateKey(task.dueAt, dayOptions);
   if (due !== null && due < targetDate) {
     if (task.productiveDate === targetDate) return false;
     if (task.goalId && todayGoalIds.has(task.goalId)) return false;
@@ -104,6 +120,17 @@ export function isOverdueTask(task: Task, targetDate: string, todayGoalIds: Set<
   if (task.goalId && todayGoalIds.has(task.goalId)) return false;
   if (due !== null) return due < targetDate;
   return Boolean(task.productiveDate && task.productiveDate < targetDate);
+}
+
+export function isCompletedTodayTask(
+  task: Task,
+  targetDate: string,
+  dayOptions?: ProductiveDayOptions,
+): boolean {
+  if (task.status !== "done" || !task.completedAt) return false;
+  const completedMs = Date.parse(task.completedAt);
+  if (Number.isNaN(completedMs)) return false;
+  return resolveProductiveDay(completedMs, dayOptions) === targetDate;
 }
 
 export function isActionableTask(task: Task): boolean {
@@ -123,11 +150,12 @@ export function isUpcomingTask(
   task: Task,
   targetDate: string,
   todayGoalIds: Set<string>,
+  dayOptions?: ProductiveDayOptions,
 ): boolean {
   if (!isActionableTask(task)) return false;
-  if (isTodayTask(task, targetDate, todayGoalIds)) return false;
-  if (isOverdueTask(task, targetDate, todayGoalIds)) return false;
-  return task.productiveDate != null || dueDateKey(task.dueAt) !== null;
+  if (isTodayTask(task, targetDate, todayGoalIds, dayOptions)) return false;
+  if (isOverdueTask(task, targetDate, todayGoalIds, dayOptions)) return false;
+  return task.productiveDate != null || dueDateKey(task.dueAt, dayOptions) !== null;
 }
 
 /**
@@ -139,25 +167,34 @@ export function isBacklogTask(
   task: Task,
   targetDate: string,
   todayGoalIds: Set<string>,
+  dayOptions?: ProductiveDayOptions,
 ): boolean {
   if (!isActionableTask(task)) return false;
-  if (isTodayTask(task, targetDate, todayGoalIds)) return false;
-  if (isOverdueTask(task, targetDate, todayGoalIds)) return false;
-  return effectiveScheduleKey(task) === null;
+  if (isTodayTask(task, targetDate, todayGoalIds, dayOptions)) return false;
+  if (isOverdueTask(task, targetDate, todayGoalIds, dayOptions)) return false;
+  return effectiveScheduleKey(task, dayOptions) === null;
 }
 
 /** Whole days from targetDate until the task's effective date (future only). */
-export function daysUntil(task: Task, targetDate: string): number | null {
-  const key = effectiveScheduleKey(task);
+export function daysUntil(
+  task: Task,
+  targetDate: string,
+  dayOptions?: ProductiveDayOptions,
+): number | null {
+  const key = effectiveScheduleKey(task, dayOptions);
   if (!key || key <= targetDate) return null;
   const ms = new Date(`${key}T12:00:00Z`).getTime() - new Date(`${targetDate}T12:00:00Z`).getTime();
   return Math.max(1, Math.round(ms / (1000 * 60 * 60 * 24)));
 }
 
 /** Ascending by effective schedule key; unscheduled sink to the end, then by creation. */
-export function compareByEffectiveDateAsc(a: Task, b: Task): number {
-  const ka = effectiveScheduleKey(a);
-  const kb = effectiveScheduleKey(b);
+export function compareByEffectiveDateAsc(
+  a: Task,
+  b: Task,
+  dayOptions?: ProductiveDayOptions,
+): number {
+  const ka = effectiveScheduleKey(a, dayOptions);
+  const kb = effectiveScheduleKey(b, dayOptions);
   if (ka && kb && ka !== kb) return ka < kb ? -1 : 1;
   if (ka && !kb) return -1;
   if (!ka && kb) return 1;

@@ -356,6 +356,27 @@ export async function getTaskObservedActivity(
     .slice(0, 10);
 }
 
+async function resolveUserDayOptions(userId: string) {
+  try {
+    const dbAny = getDb() as unknown as {
+      userPreference?: {
+        findUnique?: (args: unknown) => Promise<{ timezone?: string | null; dayBoundary?: string | null } | null>;
+      };
+    };
+    const pref = await dbAny.userPreference?.findUnique?.({
+      where: { userId },
+      select: { timezone: true, dayBoundary: true },
+    });
+    if (!pref) return undefined;
+    return {
+      timezone: pref.timezone ?? undefined,
+      boundary: pref.dayBoundary ?? undefined,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 export async function createTask(
   userId: string,
   input: {
@@ -370,7 +391,8 @@ export async function createTask(
   },
 ) {
   let productiveDate = input.productiveDate;
-  const dueDateStr = input.dueAt ? resolveProductiveDay(input.dueAt) : null;
+  const dayOptions = input.dueAt ? await resolveUserDayOptions(userId) : undefined;
+  const dueDateStr = input.dueAt ? resolveProductiveDay(input.dueAt, dayOptions) : null;
 
   if (!productiveDate && input.goalId) {
     const goal = await getDb().dailyGoal.findUnique({
@@ -387,7 +409,7 @@ export async function createTask(
     }
   }
   if (!productiveDate) {
-    productiveDate = dueDateStr ?? resolveProductiveDay(new Date());
+    productiveDate = dueDateStr;
   }
   if (dueDateStr && productiveDate && productiveDate > dueDateStr) {
     productiveDate = dueDateStr;
@@ -443,11 +465,11 @@ export async function updateTask(
   // append-only task_schedule_history audit table (best-effort: an audit
   // failure must never break the user's update).
   const needsPrevious =
-    input.productiveDate !== undefined || input.dueAt !== undefined;
+    input.productiveDate !== undefined || input.dueAt !== undefined || input.status !== undefined;
   const previous = needsPrevious
     ? await db.task.findFirst({
         where: { id, userId },
-        select: { productiveDate: true, dueAt: true },
+        select: { productiveDate: true, dueAt: true, status: true, completedAt: true },
       })
     : null;
 
@@ -456,7 +478,8 @@ export async function updateTask(
   // pull productiveDate forward to the new deadline so the task can
   // surface in Today/Overdue instead of sticking in Upcoming forever.
   if (input.dueAt !== undefined && input.dueAt !== null) {
-    const newDueKey = resolveProductiveDay(input.dueAt);
+    const dayOptions = await resolveUserDayOptions(userId);
+    const newDueKey = resolveProductiveDay(input.dueAt, dayOptions);
     const prospectiveSchedule =
       input.productiveDate !== undefined
         ? (input.productiveDate as string | null)
@@ -467,11 +490,19 @@ export async function updateTask(
     }
   }
 
+  let resolvedCompletedAt: Date | null | undefined = undefined;
+  if (input.status === "done") {
+    resolvedCompletedAt =
+      previous?.status === "done" && previous?.completedAt ? previous.completedAt : new Date();
+  } else if (input.status !== undefined) {
+    resolvedCompletedAt = null;
+  }
+
   const updated = await db.task.update({
     where: { id, userId },
     data: {
       ...dataToUpdate,
-      completedAt: input.status === "done" ? new Date() : input.status ? null : undefined,
+      completedAt: resolvedCompletedAt,
     },
     include: {
       goal: {

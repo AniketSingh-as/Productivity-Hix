@@ -1,5 +1,9 @@
 import type { TelemetryBatch, BatchIngestionResult } from "@repo/telemetry";
 
+export function getConfiguredDevUserId(): string | null {
+  return process.env.PRODUCTIVEHIX_DEV_USER_ID || process.env.DEV_USER_ID || null;
+}
+
 export class ApiTelemetryClient {
   private readonly apiUrl: string;
   private deviceToken: string | null = null;
@@ -12,7 +16,7 @@ export class ApiTelemetryClient {
       "http://localhost:5000"
     ).replace(/\/$/, "");
     this.deviceToken = options?.deviceToken || process.env.PRODUCTIVEHIX_DEVICE_TOKEN || null;
-    this.devUserId = options?.devUserId || process.env.PRODUCTIVEHIX_DEV_USER_ID || null;
+    this.devUserId = options?.devUserId || getConfiguredDevUserId();
   }
 
   setDeviceToken(token: string): void {
@@ -35,7 +39,10 @@ export class ApiTelemetryClient {
     if (this.deviceToken) {
       headers["Authorization"] = `Bearer ${this.deviceToken}`;
       headers["x-device-token"] = this.deviceToken;
-    } else if (this.devUserId) {
+    }
+    // In local development, keep the dev identity as a fallback if a saved
+    // device token belongs to an older database and is no longer recognized.
+    if (this.devUserId) {
       headers["x-user-id"] = this.devUserId;
     }
 
@@ -47,6 +54,11 @@ export class ApiTelemetryClient {
 
     if (!response.ok) {
       const errorText = await response.text();
+      if (response.status === 401 && this.deviceToken) {
+        throw new Error(
+          `API telemetry upload failed (401): device token was rejected. Re-pair this desktop with --pair. ${errorText}`,
+        );
+      }
       throw new Error(`API telemetry upload failed (${response.status}): ${errorText}`);
     }
 

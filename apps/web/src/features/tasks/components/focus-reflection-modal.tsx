@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckCircle2, Sparkles, X, Battery, BatteryCharging, BatteryLow } from "lucide-react";
+import { CheckCircle2, Sparkles, X, Battery, BatteryCharging, BatteryLow, Check } from "lucide-react";
 import { createCheckIn, deliverPromptEvent, resolvePromptEvent } from "@features/sessions/api/client";
 import { sessionQueries } from "@features/sessions/api/queries";
+import { updateTask } from "../api/client";
 import { taskQueries } from "../api/queries";
 import { analyticsQueries } from "@features/analytics";
 import { useQueryClient } from "@tanstack/react-query";
@@ -33,6 +34,7 @@ export function FocusReflectionModal({ isOpen, onClose, session }: FocusReflecti
   const [selectedAssessment, setSelectedAssessment] = useState<string | null>(null);
   const [energy, setEnergy] = useState<"low" | "medium" | "high" | null>(null);
   const [outcome, setOutcome] = useState("");
+  const [markTaskDone, setMarkTaskDone] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   // Delivered-prompt correlation for the honest skip/answered denominator:
@@ -68,7 +70,10 @@ export function FocusReflectionModal({ isOpen, onClose, session }: FocusReflecti
   // At least one question the user actually answered, else nothing to save —
   // the button stays off so an accidental tap can't record machine answers.
   const hasAnswered =
-    selectedAssessment !== null || energy !== null || outcome.trim().length > 0;
+    selectedAssessment !== null ||
+    energy !== null ||
+    outcome.trim().length > 0 ||
+    markTaskDone;
 
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -76,6 +81,14 @@ export function FocusReflectionModal({ isOpen, onClose, session }: FocusReflecti
     setIsSubmitting(true);
     setSubmitError(null);
     try {
+      if (markTaskDone && session.taskId) {
+        try {
+          await updateTask(session.taskId, { status: "done" });
+        } catch (e) {
+          console.error("Failed to mark task done:", e);
+        }
+      }
+
       // Store only what the user actually said (rule 1): no fabricated
       // intent/progress/productive derivations, no "Blocked during session"
       // placeholder text, eventType states which surface produced it.
@@ -125,40 +138,70 @@ export function FocusReflectionModal({ isOpen, onClose, session }: FocusReflecti
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
       <div
-        className="w-full max-w-md rounded-2xl border border-border-subtle bg-bg-card shadow-2xl p-6 relative overflow-hidden"
+        className="w-full max-w-md rounded-2xl border border-[var(--border-default)] bg-[var(--surface-overlay)] shadow-2xl p-6 relative overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top Accent Line */}
-        <div className="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-emerald-500 via-sky-500 to-indigo-500" />
+        {/* Hairline top accent — one quiet line, no rainbow */}
+        <div className="absolute top-0 inset-x-0 h-px bg-[var(--border-default)]" />
 
         {/* Close Button */}
         <button
           onClick={onClose}
-          className="absolute top-4 right-4 p-1.5 rounded-lg text-text-muted hover:text-text-primary hover:bg-bg-secondary transition-colors cursor-pointer"
+          className="absolute top-4 right-4 p-1.5 rounded-lg text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-3)] transition-colors cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--border-strong)]"
         >
           <X size={16} />
         </button>
 
         {/* Header */}
         <div className="space-y-1.5 mb-5">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-500">
-            <Sparkles size={14} />
-            <span>Focus Session Completed</span>
+          <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-tertiary)]">
+            <Sparkles size={13} className="text-amber-400" />
+            <span>Focus debrief</span>
           </div>
-          <h2 className="text-lg font-bold text-text-primary">
-            {durationMins}m Focus Reflection
+          <h2 className="text-lg font-semibold tracking-tight text-[var(--text-primary)]">
+            {durationMins}m focus debrief
           </h2>
           {session.taskTitle && (
-            <p className="text-xs text-text-muted truncate max-w-[340px]">
-              Task: <span className="text-text-secondary font-medium">{session.taskTitle}</span>
+            <p className="text-xs text-[var(--text-tertiary)] truncate max-w-[340px]">
+              Task: <span className="text-[var(--text-secondary)] font-medium">{session.taskTitle}</span>
             </p>
           )}
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-5">
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {/* Dual-Confirmation Task Completion Affordance */}
+          {session.taskId && (
+            <div className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-2)] flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-[var(--text-primary)]">
+                  Did this session complete the task?
+                </div>
+                <div className="text-[11px] text-[var(--text-tertiary)] truncate">
+                  {session.taskTitle || "Linked task"}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={markTaskDone}
+                aria-label="Mark task complete"
+                onClick={() => setMarkTaskDone((prev) => !prev)}
+                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                  markTaskDone ? "bg-[var(--color-success)]" : "bg-[var(--surface-4)]"
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                    markTaskDone ? "translate-x-4" : "translate-x-0"
+                  }`}
+                />
+              </button>
+            </div>
+          )}
+
           {/* Assessment Grid */}
           <div className="space-y-2">
-            <label className="text-xs font-medium text-text-secondary">
+            <label className="text-xs font-medium text-[var(--text-secondary)]">
               How did this focus block feel?
             </label>
             <div className="grid grid-cols-2 gap-2">
@@ -168,15 +211,16 @@ export function FocusReflectionModal({ isOpen, onClose, session }: FocusReflecti
                   <button
                     key={item.id}
                     type="button"
+                    aria-pressed={isSelected}
                     onClick={() => setSelectedAssessment(item.id)}
-                    className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                    className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--border-strong)] ${
                       isSelected
-                        ? "border-text-primary bg-bg-secondary shadow-sm"
-                        : "border-border-subtle bg-bg-secondary/40 hover:border-border-hover hover:bg-bg-secondary/60 text-text-muted"
+                        ? "border-[var(--text-primary)] bg-[var(--surface-3)] shadow-sm"
+                        : "border-[var(--border-subtle)] bg-[var(--surface-2)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-3)] text-[var(--text-tertiary)]"
                     }`}
                   >
-                    <div className="text-xs font-semibold text-text-primary">{item.label}</div>
-                    <div className="text-[10px] text-text-muted leading-tight mt-0.5">{item.desc}</div>
+                    <div className="text-xs font-semibold text-[var(--text-primary)]">{item.label}</div>
+                    <div className="text-[10px] text-[var(--text-tertiary)] leading-tight mt-0.5">{item.desc}</div>
                   </button>
                 );
               })}
@@ -185,7 +229,7 @@ export function FocusReflectionModal({ isOpen, onClose, session }: FocusReflecti
 
           {/* Energy Level */}
           <div className="space-y-2">
-            <label className="text-xs font-medium text-text-secondary">
+            <label className="text-xs font-medium text-[var(--text-secondary)]">
               Current Energy Level
             </label>
             <div className="grid grid-cols-3 gap-2">
@@ -202,11 +246,12 @@ export function FocusReflectionModal({ isOpen, onClose, session }: FocusReflecti
                   <button
                     key={lvl.id}
                     type="button"
+                    aria-pressed={isSelected}
                     onClick={() => setEnergy(lvl.id)}
-                    className={`py-2 px-3 rounded-xl border flex items-center justify-center gap-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                    className={`py-2 px-3 rounded-xl border flex items-center justify-center gap-1.5 text-xs font-medium transition-colors cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--border-strong)] ${
                       isSelected
-                        ? "border-text-primary bg-bg-secondary text-text-primary"
-                        : "border-border-subtle bg-bg-secondary/40 text-text-muted hover:border-border-hover hover:text-text-secondary"
+                        ? "border-[var(--text-primary)] bg-[var(--surface-3)] text-[var(--text-primary)]"
+                        : "border-[var(--border-subtle)] bg-[var(--surface-2)] text-[var(--text-tertiary)] hover:border-[var(--border-strong)] hover:text-[var(--text-secondary)]"
                     }`}
                   >
                     <Icon size={14} />
@@ -220,10 +265,10 @@ export function FocusReflectionModal({ isOpen, onClose, session }: FocusReflecti
           {/* Notes / Debrief */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-medium text-text-secondary">
-                Accomplishments & Debrief Notes <span className="text-[10px] text-text-muted">(optional)</span>
+              <label className="text-xs font-medium text-[var(--text-secondary)]">
+                Accomplishments & Debrief Notes <span className="text-[10px] text-[var(--text-tertiary)]">(optional)</span>
               </label>
-              <span className={`text-[10px] ${outcome.length >= 480 ? "text-amber-400 font-semibold" : "text-text-muted"}`}>
+              <span className={`text-[10px] ${outcome.length >= 480 ? "text-amber-400 font-semibold" : "text-[var(--text-tertiary)]"}`}>
                 {outcome.length}/500
               </span>
             </div>
@@ -233,7 +278,7 @@ export function FocusReflectionModal({ isOpen, onClose, session }: FocusReflecti
               maxLength={500}
               placeholder="What did you get done? Any unexpected findings or blockers?"
               rows={3}
-              className="w-full px-3 py-2 text-xs rounded-xl border border-border-subtle bg-bg-secondary/50 text-text-primary placeholder:text-text-muted focus:outline-none focus:border-border-strong transition-colors resize-none"
+              className="w-full px-3 py-2 text-xs rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-2)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--border-strong)] transition-colors resize-none"
             />
           </div>
 
@@ -249,14 +294,14 @@ export function FocusReflectionModal({ isOpen, onClose, session }: FocusReflecti
             <button
               type="button"
               onClick={handleSkip}
-              className="px-3.5 py-2 text-xs font-medium text-text-muted hover:text-text-secondary transition-colors cursor-pointer"
+              className="px-3.5 py-2 text-xs font-medium text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] transition-colors cursor-pointer"
             >
               Skip
             </button>
             <button
               type="submit"
               disabled={isSubmitting || !hasAnswered}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-xl bg-text-primary text-bg-primary hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer font-semibold shadow-sm"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl bg-[var(--text-primary)] text-[var(--surface-0)] hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-xs"
             >
               <CheckCircle2 size={13} />
               <span>{isSubmitting ? "Saving..." : "Complete Reflection"}</span>

@@ -4,7 +4,19 @@ import type {
   UserActivityRuleCreateInput,
   UserActivityRuleUpdateInput,
   UserOverrideCreateInput,
+  RuleConditionInput,
 } from "@repo/validation";
+
+export type SettingsSectionId =
+  | "general"
+  | "notifications"
+  | "privacy"
+  | "classification"
+  | "devices"
+  | "ai"
+  | "account"
+  | "shortcuts"
+  | "help";
 
 export interface UserActivityRule {
   id: string;
@@ -17,8 +29,10 @@ export interface UserActivityRule {
   titlePattern: string | null;
   urlPattern: string | null;
   assignedModality: string | null;
+  assignedActivityType?: string | null;
   assignedContext: string | null;
   defaultRelevance: string | null;
+  conditionJson?: RuleConditionInput[] | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -32,8 +46,51 @@ export interface UserActivityOverride {
   targetClaimFamily: string;
   targetClaimType: string;
   overriddenValue: string;
+  associatedTaskId?: string | null;
   reason: string | null;
   createdAt: string;
+}
+
+export interface DesktopDeviceItem {
+  id: string;
+  name: string;
+  hostname: string | null;
+  platform: string;
+  osVersion: string | null;
+  lastActiveAt: string | null;
+  createdAt: string;
+}
+
+export interface BrowserInstallationItem {
+  id: string;
+  name: string;
+  browser: string;
+  version: string;
+  lastSeenAt: string | null;
+  lastActiveAt: string | null;
+  createdAt: string;
+}
+
+export interface AuthDeviceListResponse {
+  desktopDevices: DesktopDeviceItem[];
+  browserInstallations: BrowserInstallationItem[];
+}
+
+export interface AIStatusResponse {
+  configured: boolean;
+  ready: boolean;
+  provider: string | null;
+  model: string | null;
+}
+
+export interface ExportProgressState {
+  status: "idle" | "running" | "done" | "cancelled" | "error";
+  bytesReceived: number;
+  eventsCount: number | null;
+  truncated: boolean;
+  snapshotBefore: string | null;
+  nextCursor: string | null;
+  error: string | null;
 }
 
 export type {
@@ -42,4 +99,5 @@ export type {
   UserActivityRuleCreateInput,
   UserActivityRuleUpdateInput,
   UserOverrideCreateInput,
+  RuleConditionInput,
 };

@@ -147,3 +147,37 @@ describe("GET /api/activity/timeline semantic blocks", () => {
     expect(response.body.blocks).toEqual([]);
   });
 });
+
+describe("GET /api/activity/timeline v2 unified projection invariants", () => {
+  it("projects carry-in across midnight, honest nulls, and 50m+ coverage gaps", async () => {
+    const carryIn = rawRow({
+      id: "row-carry",
+      timestamp: new Date("2026-09-01T23:30:00.000Z"),
+      duration: 3600, // crosses midnight into 2026-09-02T00:30:00Z
+    });
+    const laterGapEnd = rawRow({
+      id: "row-later",
+      timestamp: new Date("2026-09-02T01:30:00.000Z"),
+      duration: 1800, // 01:30 - 02:00 (leaves 60m unexplained gap 00:30 - 01:30)
+    });
+    setTestDb(dbFor([carryIn, laterGapEnd]));
+
+    const response = await request(createApp())
+      .get("/api/activity/timeline?date=2026-09-02&timezone=UTC")
+      .set("x-user-id", "00000000-0000-0000-0000-000000000001");
+
+    expect(response.status).toBe(200);
+    expect(response.body.stale).toBe(true);
+    expect(response.body.partition).toEqual({
+      activeMs: 60 * 60_000,
+      awayMs: 0,
+      unavailableMs: 0,
+      noDataMs: 60 * 60_000,
+      totalWindowMs: 120 * 60_000,
+    });
+    expect(response.body.gaps).toHaveLength(1);
+    expect(response.body.gaps[0].reconciliationState).toBe("UNEXPLAINED");
+    expect(response.body.blocks[0].modality.primary.confidence).toBeNull();
+    expect(response.body.blocks[0].attention).toBeNull();
+  });
+});

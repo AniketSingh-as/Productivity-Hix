@@ -28,9 +28,48 @@ build
 dist
 
 
-# Internal documentation and review assets (kept local only)
-docs
+# Local documentation, research, and review artifacts
 docs/
+research/
+screenshots/
+captures/
+playwright-report/
+test-results/
+.superpowers/
+*.[mM][dD]
+*.[mM][dD][xX]
+*.[mM][aA][rR][kK][dD][oO][wW][nN]
+*.[rR][sS][tT]
+*.[aA][dD][oO][cC]
+*.[pP][dD][fF]
+*.[dD][oO][cC]
+*.[dD][oO][cC][xX]
+!/THIRD_PARTY_NOTICES.md
+
+# Images at every depth
+*.[pP][nN][gG]
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+*.[gG][iI][fF]
+*.[sS][vV][gG]
+*.[sS][vV][gG][zZ]
+*.[wW][eE][bB][pP]
+*.[aA][vV][iI][fF]
+*.[iI][cC][oO]
+*.[bB][mM][pP]
+*.[tT][iI][fF]
+*.[tT][iI][fF][fF]
+*.[hH][eE][iI][cC]
+*.[aA][pP][nN][gG]
+*.[pP][sS][dD]
+
+# Runtime assets used by the extension manifest and web app
+!/apps/extension/icon.png
+!/apps/extension/icon-16.png
+!/apps/extension/icon-48.png
+!/apps/extension/icon-128.png
+!/apps/web/app/icon.png
+!/apps/web/public/icon.png
 
 # Debug
 npm-debug.log*

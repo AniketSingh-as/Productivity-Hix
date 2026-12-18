@@ -10,6 +10,7 @@ export type QueuedCheckIn = {
 };
 
 const STORAGE_KEY = "productivehix_pending_checkins";
+const MAX_CHECKIN_RETRIES = 25;
 
 export class CheckInQueue {
   async getQueue(): Promise<QueuedCheckIn[]> {
@@ -43,8 +44,7 @@ export class CheckInQueue {
   }
 
   /**
-   * Attempts to flush all pending check-ins to the API.
-   * Returns successfully submitted check-ins.
+   * Attempts to flush pending check-ins and persists retry counts across failures.
    */
   async flush(): Promise<{ flushed: number; failed: number }> {
     const reachable = await apiClient.isReachable();
@@ -57,6 +57,7 @@ export class CheckInQueue {
 
     let flushed = 0;
     let failed = 0;
+    const remaining: QueuedCheckIn[] = [];
 
     for (const item of queue) {
       try {
@@ -66,19 +67,25 @@ export class CheckInQueue {
         });
 
         if (response?.id) {
-          await this.remove(item.clientQueueId);
-          flushed++;
+          flushed += 1;
         } else {
-          item.retries += 1;
-          failed++;
+          const retries = item.retries + 1;
+          failed += 1;
+          if (retries <= MAX_CHECKIN_RETRIES) {
+            remaining.push({ ...item, retries });
+          }
         }
       } catch (err) {
         console.warn(`[CHECKIN QUEUE] Failed to flush item ${item.clientQueueId}:`, err);
-        item.retries += 1;
-        failed++;
+        const retries = item.retries + 1;
+        failed += 1;
+        if (retries <= MAX_CHECKIN_RETRIES) {
+          remaining.push({ ...item, retries });
+        }
       }
     }
 
+    await chrome.storage.local.set({ [STORAGE_KEY]: remaining });
     return { flushed, failed };
   }
 }

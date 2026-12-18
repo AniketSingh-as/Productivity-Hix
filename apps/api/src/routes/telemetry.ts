@@ -5,7 +5,7 @@ import {
   telemetryEventSchema,
   type TelemetryBatchInput,
 } from "@repo/validation";
-import { getDatesIntersectingInterval } from "@repo/types";
+import { getDatesIntersectingInterval, normalizeIanaTimezone } from "@repo/types";
 import { getDb } from "../lib/prisma";
 import { getDuckDB, invalidateDuckDBSynchronization } from "../services/data/duckdb";
 import { ingestTelemetryEvents, updateTelemetryEvent } from "@repo/data";
@@ -28,15 +28,27 @@ export const handleTelemetryBatch: RequestHandler = async (request, response, ne
 
     type BatchEvent = TelemetryBatchInput["events"][number];
     const validEvents: BatchEvent[] = [];
+    const rejectedDetails: Array<{ eventId: string | null; index: number; reason: string }> = [];
     let rejectedCount = 0;
-    for (const rawEvent of shell.events) {
+    shell.events.forEach((rawEvent, index) => {
       const parsed = telemetryEventSchema.safeParse(rawEvent);
       if (parsed.success) {
         validEvents.push(parsed.data as BatchEvent);
       } else {
         rejectedCount++;
+        const maybeObj =
+          rawEvent && typeof rawEvent === "object" ? (rawEvent as Record<string, unknown>) : null;
+        const candidateId =
+          maybeObj && typeof maybeObj.eventId === "string" && maybeObj.eventId.trim()
+            ? maybeObj.eventId.trim()
+            : null;
+        rejectedDetails.push({
+          eventId: candidateId,
+          index,
+          reason: parsed.error.issues[0]?.message ?? "Invalid telemetry event",
+        });
       }
-    }
+    });
 
     const batch = { ...shell, events: validEvents } as TelemetryBatchInput;
 
@@ -64,7 +76,7 @@ export const handleTelemetryBatch: RequestHandler = async (request, response, ne
       where: { userId },
       select: { timezone: true },
     });
-    const timezone = userPref?.timezone || "UTC";
+    const timezone = normalizeIanaTimezone(userPref?.timezone) || "UTC";
 
     // Query existing events including original observation timestamp
     const existing = await prisma.normalizedActivity.findMany({
@@ -83,6 +95,7 @@ export const handleTelemetryBatch: RequestHandler = async (request, response, ne
     }
 
     const newEvents: TelemetryEvent[] = [];
+    const duplicateIdsSet = new Set<string>();
     const updateEvents: Array<{
       id: string;
       eventId: string;
@@ -110,6 +123,7 @@ export const handleTelemetryBatch: RequestHandler = async (request, response, ne
           });
         } else {
           batchDuplicates++;
+          duplicateIdsSet.add(ev.eventId);
         }
       } else {
         newEvents.push(ev as unknown as TelemetryEvent);
@@ -119,6 +133,7 @@ export const handleTelemetryBatch: RequestHandler = async (request, response, ne
     // Step 1: PostgreSQL is authoritative. Persist updates, inserts, day revision, and work row in ONE transaction.
     let actuallyInsertedCount = 0;
     let lastInsertedRow: { id: string; externalId: string; timestamp: Date; duration: number } | null = null;
+    const insertedIdSet = new Set<string>();
 
     await prisma.$transaction(async (tx) => {
       if (updateEvents.length > 0) {
@@ -184,6 +199,14 @@ export const handleTelemetryBatch: RequestHandler = async (request, response, ne
 
       actuallyInsertedCount = insertedRows.length;
       lastInsertedRow = insertedRows.length > 0 ? insertedRows[insertedRows.length - 1]! : null;
+      for (const r of insertedRows) {
+        insertedIdSet.add(r.externalId);
+      }
+      for (const ev of newEvents) {
+        if (!insertedIdSet.has(ev.eventId)) {
+          duplicateIdsSet.add(ev.eventId);
+        }
+      }
 
       // ACTUAL-MUTATION RULE:
       // A Timeline revision may advance ONLY for an authoritative database mutation.
@@ -342,12 +365,39 @@ export const handleTelemetryBatch: RequestHandler = async (request, response, ne
     }
 
     const totalDuplicates = batchDuplicates + (newEvents.length - actuallyInsertedCount);
+    const acceptedIds = [
+      ...updateEvents.map((u) => u.eventId),
+      ...Array.from(insertedIdSet),
+    ];
+
+    if (actuallyInsertedCount === 0 && updateEvents.length > 0) {
+      const latestUpdated = updateEvents[updateEvents.length - 1]!;
+      const matchingEv = dedupedBatchMap.get(latestUpdated.eventId);
+      if (matchingEv) {
+        wsManager.broadcastToUser(userId, {
+          type: "telemetry:event",
+          source: batch.source,
+          event: matchingEv,
+          timestamp: new Date().toISOString(),
+        });
+        wsManager.broadcastToUser(userId, {
+          type: "device:sync",
+          source: batch.source,
+          accepted: updateEvents.length,
+          timestamp: new Date().toISOString(),
+        });
+      }
+    }
+
     response.json({
       accepted: actuallyInsertedCount + updateEvents.length,
       duplicates: totalDuplicates,
       // Real count of events rejected by per-event validation (never a
       // hardcoded number — spec §7, no proof-coercion).
       rejected: rejectedCount,
+      acceptedIds,
+      duplicateIds: Array.from(duplicateIdsSet),
+      rejectedDetails,
     });
   } catch (error) {
     next(error);

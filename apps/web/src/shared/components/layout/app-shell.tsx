@@ -55,14 +55,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <main className="min-w-0 flex-1 flex flex-col overflow-hidden">
         {/* Mobile-only header: desktop pages carry their own PageHeader title,
             so the shell bar is hidden on lg+ to avoid a duplicate title row. */}
-        <header className="sticky top-0 z-30 h-14 shrink-0 border-b border-border-subtle bg-bg-default/85 px-4 backdrop-blur-xl sm:px-6 lg:hidden">
-          <div className="mx-auto flex h-full w-full max-w-[1440px] items-center justify-between gap-4">
+        <header className="sticky top-0 z-30 h-14 shrink-0 border-b border-border-default bg-bg-card px-4 sm:px-6 lg:hidden">
+          <div className="flex h-full w-full items-center justify-between gap-4">
             <div className="flex min-w-0 items-center gap-3">
               {/* Mobile menu trigger */}
               <button
                 type="button"
                 onClick={() => setIsMobileOpen(true)}
-                className="lg:hidden p-1.5 -ml-1.5 rounded-md text-text-tertiary hover:text-text-primary hover:bg-bg-secondary transition-colors cursor-pointer"
+                className="lg:hidden min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center rounded-[var(--radius-sm)] text-text-secondary hover:text-text-primary hover:bg-bg-secondary transition-colors cursor-pointer"
                 title="Open menu"
                 aria-label="Open menu"
               >
@@ -71,7 +71,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
               {/* Mobile brand link */}
               <Link href="/" className="flex items-center gap-2 lg:hidden">
-                <span className="grid h-7 w-7 place-items-center rounded-[var(--radius-md)] border border-accent-default/30 bg-accent-default/15 text-accent-default">
+                <span className="grid h-7 w-7 place-items-center rounded-[var(--radius-sm)] border border-accent-default/30 bg-accent-subtle text-accent-default">
                   <Zap size={14} fill="currentColor" />
                 </span>
                 <span className="text-sm font-semibold tracking-tight">ProductiveHix</span>
@@ -82,13 +82,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </div>
             </div>
 
-            {/* Clean top-right bar (Tracking and Settings removed as requested) */}
             <div className="flex shrink-0 items-center gap-2" />
           </div>
         </header>
 
-        <div className={`flex-1 ${isAIWorkspace ? "min-h-0 overflow-hidden" : "overflow-y-auto"}`}>
-          <div className={`mx-auto w-full max-w-[1440px] ${isAIWorkspace ? "h-full" : "px-4 py-6 sm:px-6 sm:py-8 xl:px-10"}`}>
+        <div className={`flex-1 min-w-0 ${isAIWorkspace ? "min-h-0 overflow-hidden" : "overflow-y-auto"}`}>
+          <div className={isAIWorkspace ? "h-full" : "min-h-full w-full"}>
             {children}
           </div>
         </div>

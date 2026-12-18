@@ -24,6 +24,7 @@ export function useAIChat(conversationId: string | null) {
   const [connected, setConnected] = useState(false);
   const [streamingText, setStreamingText] = useState("");
   const [streamingMessageId, setStreamingMessageId] = useState<string | null>(null);
+  const [streamingConversationId, setStreamingConversationId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const resetStreamingText = useCallback(() => {
@@ -54,6 +55,7 @@ export function useAIChat(conversationId: string | null) {
     const clearGeneration = (nextError?: string) => {
       activeGenerationRef.current = null;
       setStreamingMessageId(null);
+      setStreamingConversationId(null);
       resetStreamingText();
       if (nextError) setError(nextError);
     };
@@ -106,10 +108,18 @@ export function useAIChat(conversationId: string | null) {
             };
           }
           setStreamingMessageId(payload.messageId ?? null);
+          setStreamingConversationId(payload.conversationId ?? null);
           resetStreamingText();
           setError(null);
         } else if (payload.type === "ai:delta") {
-          if (!activeGenerationRef.current || activeGenerationRef.current.messageId === payload.messageId) {
+          const cur = activeGenerationRef.current;
+          const matchesMessage = !cur || cur.messageId === payload.messageId;
+          const matchesConversation =
+            !cur ||
+            !cur.conversationId ||
+            !payload.conversationId ||
+            cur.conversationId === payload.conversationId;
+          if (matchesMessage && matchesConversation) {
             appendStreamingText(payload.text ?? "");
           }
         } else if (payload.type === "ai:completed") {
@@ -182,6 +192,7 @@ export function useAIChat(conversationId: string | null) {
       setError(null);
       activeGenerationRef.current = { conversationId: targetConversationId, messageId };
       setStreamingMessageId(messageId);
+      setStreamingConversationId(targetConversationId);
       resetStreamingText();
       try {
         socket.send(
@@ -195,6 +206,7 @@ export function useAIChat(conversationId: string | null) {
       } catch {
         activeGenerationRef.current = null;
         setStreamingMessageId(null);
+        setStreamingConversationId(null);
         resetStreamingText();
         setError("The AI connection closed before your message was sent. Try again.");
         return false;
@@ -208,6 +220,7 @@ export function useAIChat(conversationId: string | null) {
     connected,
     error,
     streamingMessageId,
+    streamingConversationId,
     streamingText,
     sendMessage,
   };

@@ -7,10 +7,19 @@ export type TelemetryBatch = {
   events: TelemetryEvent[];
 };
 
+export type BatchRejectedEventDetail = {
+  eventId: string | null;
+  index: number;
+  reason: string;
+};
+
 export type BatchIngestionResult = {
   accepted: number;
   duplicates: number;
   rejected: number;
+  acceptedIds?: string[];
+  duplicateIds?: string[];
+  rejectedDetails?: BatchRejectedEventDetail[];
 };
 
 export function deduplicateEvents(events: TelemetryEvent[]): TelemetryEvent[] {

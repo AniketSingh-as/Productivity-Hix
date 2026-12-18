@@ -99,8 +99,8 @@ export class ActivityWatchSyncEngine {
             data: { status: raw.data?.status ?? "not-afk" },
           });
 
-          if (!this.dedupeFilter.has(norm.eventId)) {
-            this.dedupeFilter.add(norm.eventId);
+          if (!this.dedupeFilter.has(norm.eventId, norm.durationMs)) {
+            this.dedupeFilter.add(norm.eventId, norm.durationMs);
             eventsToEnqueue.push(norm);
           }
 
@@ -140,8 +140,8 @@ export class ActivityWatchSyncEngine {
             },
           });
 
-          if (!this.dedupeFilter.has(norm.eventId)) {
-            this.dedupeFilter.add(norm.eventId);
+          if (!this.dedupeFilter.has(norm.eventId, norm.durationMs)) {
+            this.dedupeFilter.add(norm.eventId, norm.durationMs);
             eventsToEnqueue.push(norm);
           }
 

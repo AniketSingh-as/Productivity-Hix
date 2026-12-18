@@ -14,6 +14,7 @@ export interface CreateTaskInput {
   description?: string | null;
   priority?: TaskPriority;
   plannedDurationMinutes?: number | null;
+  plannedStart?: string | null;
   dueAt?: string | null;
   goalId?: string | null;
   productiveDate?: string | null;
@@ -25,6 +26,7 @@ export interface UpdateTaskInput {
   status?: TaskStatus;
   priority?: TaskPriority;
   plannedDurationMinutes?: number | null;
+  plannedStart?: string | null;
   dueAt?: string | null;
   goalId?: string | null;
   productiveDate?: string | null;

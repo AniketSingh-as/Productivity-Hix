@@ -1,6 +1,7 @@
 import type { RequestHandler } from "express";
 import { env } from "../config/env";
 import { validateDeviceToken } from "../services/auth/device-auth";
+import { ensureUser } from "../services/auth/service";
 import { tryExtractDevUser } from "./dev-auth";
 
 declare global {
@@ -33,6 +34,9 @@ export const requireAuth: RequestHandler = async (request, response, next) => {
   // 2. Check development user (isolated to non-production when ALLOW_DEV_AUTH is true)
   const devUser = tryExtractDevUser(request);
   if (devUser) {
+    // A freshly switched database has no dev-user row yet. Create it before
+    // authenticated routes write rows with a foreign key to users.id.
+    await ensureUser(devUser);
     request.userId = devUser;
     request.authSource = "dev";
     next();

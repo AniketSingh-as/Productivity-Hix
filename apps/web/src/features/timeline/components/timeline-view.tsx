@@ -1,1662 +1,975 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import React, { useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import type { TimelineBlock, TimelineGapItem, TimelinePartition } from "@repo/types";
+import { useQueryClient } from "@tanstack/react-query";
 import {
-  Code,
-  Globe,
-  Coffee,
-  MessageSquare,
+  BarChart2,
+  Calendar,
   ChevronLeft,
   ChevronRight,
-  Calendar,
-  RefreshCw,
   Clock,
-  Layers,
-  ChevronDown,
-  ChevronUp,
-  AlertCircle,
-  FileText,
-  Briefcase,
-  PlaySquare,
-  Gamepad2,
-  Terminal,
-  HelpCircle,
-  Edit3,
-  X,
-  Sparkles,
-  Search,
-  Keyboard,
-  SlidersHorizontal,
-  Sliders,
+  List,
   Plus,
+  RefreshCw,
+  Search,
+  SlidersHorizontal,
+  Volume2,
 } from "lucide-react";
-import { useQueryClient } from "@tanstack/react-query";
-import { useTimeline } from "../api/queries";
-import { syncBrowserTimezone } from "@features/settings/lib/timezone-sync";
-import {
-  ResponsiveContainer,
-  PieChart,
-  Pie,
-  Cell,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-} from "recharts";
-import { evidenceDate } from "@features/analytics";
-import { createActivityOverride } from "@features/settings";
-import { cleanWindowTitle } from "@repo/analytics";
-import type { TimelineBlock } from "@repo/types";
-import type { Variants } from "framer-motion";
-
-import { PageContainer, PageHeader, Section, SectionHeader } from "@shared/components/layout";
-import { EmptyState, LoadingState } from "@shared/components/primitives";
-import { CreateRuleModal } from "./create-rule-modal";
+import { syncActivity } from "../api/client";
+import { timelineQueries, useTimeline } from "../api/queries";
+import { useLiveTelemetry } from "../hooks/use-live-telemetry";
 import { CategoriesRulesManager } from "./categories-rules-manager";
+import { CreateRuleModal } from "./create-rule-modal";
+import { TimelineBreakdown } from "./timeline-breakdown";
+import {
+  TimelineDrawer,
+  type DrawerSelection,
+  type RuleDraftFromBlock,
+} from "./timeline-drawer";
+import { TimelineCategoryIcon } from "./timeline-category-icon";
+import { TimelinePartitionChart } from "./timeline-partition-chart";
+import {
+  ACTIVITY_TYPE_LABELS,
+  formatClockTime,
+  formatCompactDuration,
+  formatDisplayDate,
+  formatFriendlyAppName,
+  formatTableDuration,
+  getBlockVisualMeta,
+  getModalityMeta,
+  modalityConfig,
+} from "./timeline-theme";
 
-// Linear-inspired animation presets: crisp, ~150ms, ease-out
-const containerVariants: Variants = {
-  hidden: { opacity: 0 },
-  show: {
-    opacity: 1,
-    transition: { duration: 0.15 },
-  },
-};
+export { modalityConfig };
 
-const itemVariants: Variants = {
-  hidden: { opacity: 0, y: 2 },
-  show: { opacity: 1, y: 0, transition: { duration: 0.12, ease: "easeOut" } },
-};
+type ActiveTab = "activity" | "breakdown" | "rules";
 
-// Harmonized color schema aligned with Linear design standards & app theme tokens
-export const modalityConfig: Record<
-  string,
-  {
-    label: string;
-    icon: typeof Code;
-    color: string;
-    dot: string;
-    bar: string;
-    badge: string;
+type StreamEntry =
+  | { kind: "block"; startMs: number; endMs: number; block: TimelineBlock }
+  | { kind: "gap"; startMs: number; endMs: number; gap: TimelineGapItem };
+
+function shiftLocalDate(dateStr: string, deltaDays: number): string {
+  const [y, m, d] = dateStr.split("-").map((n) => Number.parseInt(n, 10));
+  if (!y || !m || !d) return dateStr;
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return dt.toISOString().slice(0, 10);
+}
+
+function getLocalDayBoundsFallback(dateStr: string): { startMs: number; endMs: number } {
+  const [y, m, d] = dateStr.split("-").map((n) => Number.parseInt(n, 10));
+  if (!y || !m || !d) {
+    const now = new Date();
+    const s = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0).getTime();
+    return { startMs: s, endMs: s + 24 * 3600_000 };
   }
-> = {
-  development: {
-    label: "Development",
-    icon: Code,
-    color: "text-accent-default",
-    dot: "bg-accent-default",
-    bar: "bg-accent-default",
-    badge: "bg-accent-subtle text-accent-default border-accent-default/30",
-  },
-  reading_research: {
-    label: "Reading & Research",
-    icon: Globe,
-    color: "text-sky-400",
-    dot: "bg-sky-400",
-    bar: "bg-sky-500",
-    badge: "bg-sky-500/10 text-sky-400 border-sky-500/20",
-  },
-  writing_documentation: {
-    label: "Writing & Docs",
-    icon: FileText,
-    color: "text-indigo-400",
-    dot: "bg-indigo-400",
-    bar: "bg-indigo-500",
-    badge: "bg-indigo-500/10 text-indigo-400 border-indigo-500/20",
-  },
-  communication: {
-    label: "Communication",
-    icon: MessageSquare,
-    color: "text-purple-400",
-    dot: "bg-purple-400",
-    bar: "bg-purple-500",
-    badge: "bg-purple-500/10 text-purple-400 border-purple-500/20",
-  },
-  administration: {
-    label: "Administration",
-    icon: Briefcase,
-    color: "text-amber-400",
-    dot: "bg-amber-400",
-    bar: "bg-amber-500",
-    badge: "bg-amber-500/10 text-amber-400 border-amber-500/20",
-  },
-  media_consumption: {
-    label: "Media",
-    icon: PlaySquare,
-    color: "text-rose-400",
-    dot: "bg-rose-400",
-    bar: "bg-rose-500",
-    badge: "bg-rose-500/10 text-rose-400 border-rose-500/20",
-  },
-  gaming: {
-    label: "Games",
-    icon: Gamepad2,
-    color: "text-fuchsia-400",
-    dot: "bg-fuchsia-400",
-    bar: "bg-fuchsia-500",
-    badge: "bg-fuchsia-500/10 text-fuchsia-400 border-fuchsia-500/20",
-  },
-  idle_away: {
-    label: "Away",
-    icon: Coffee,
-    color: "text-zinc-400",
-    dot: "bg-zinc-400",
-    bar: "bg-zinc-600",
-    badge: "bg-zinc-500/10 text-zinc-400 border-zinc-500/20",
-  },
-  system_maintenance: {
-    label: "System",
-    icon: Terminal,
-    color: "text-slate-400",
-    dot: "bg-slate-400",
-    bar: "bg-slate-600",
-    badge: "bg-slate-500/10 text-slate-400 border-slate-500/20",
-  },
-  unknown: {
-    label: "Unsorted",
-    icon: HelpCircle,
-    color: "text-zinc-400",
-    dot: "bg-zinc-500",
-    bar: "bg-zinc-700/80",
-    badge: "bg-zinc-800/80 text-zinc-400 border-zinc-700/50",
-  },
-};
-
-function formatDuration(totalSeconds: number): string {
-  if (totalSeconds < 60) return `${Math.max(1, Math.round(totalSeconds))}s`;
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  if (hours === 0) return `${minutes}m`;
-  return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  const s = Date.UTC(y, m - 1, d, 0, 0, 0);
+  return { startMs: s, endMs: s + 24 * 3600_000 };
 }
 
-function formatClockTime(isoString: string): string {
-  try {
-    const d = new Date(isoString);
-    return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true });
-  } catch {
-    return "--:--";
-  }
-}
-
-function formatTimeInterval(startIso: string, endIso: string): string {
-  const start = formatClockTime(startIso);
-  const end = formatClockTime(endIso);
-  if (start === end) return start;
-  return `${start} – ${end}`;
-}
-
-function formatDateLong(dateStr: string): string {
-  try {
-    const [y, m, d] = dateStr.split("-").map(Number);
-    if (!y || !m || !d) return dateStr;
-    const date = new Date(y, m - 1, d);
-    return date.toLocaleDateString("en-US", {
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    });
-  } catch {
-    return dateStr;
-  }
-}
-
-function getTodayString(): string {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function formatActivityDescriptor(block: TimelineBlock): string {
-  if (block.isAfkBlock) {
-    return "Away from keyboard";
-  }
-  const actTypeMap: Record<string, string> = {
-    coding: "Coding",
-    debugging: "Debugging",
-    code_review: "Code Review",
-    documentation: "Documentation",
-    research: "Research",
-    tutorial: "Tutorial",
-    writing: "Writing",
-    planning: "Planning",
-    communication: "Communication",
-    meeting: "Meeting",
-    administration: "Administration",
-    media: "Media",
-    gaming: "Gaming",
-    idle_away: "Away",
-    unknown: "Activity",
-  };
-  const actType = block.activityType ? (actTypeMap[block.activityType] ?? block.activityType) : null;
-  const context = block.modality.context?.value ?? null;
-  const modLabel = modalityConfig[block.modality.primary?.value ?? "unknown"]?.label ?? "Activity";
-
-  const primaryLabel = actType || modLabel;
-  if (context && context.toLowerCase() !== primaryLabel.toLowerCase()) {
-    return `${primaryLabel} · ${context}`;
-  }
-  return primaryLabel;
-}
-
-// -----------------------------------------------------------------------------
-// CORRECTION MODAL (Linear Style: sharp, 1px border, fast)
-// -----------------------------------------------------------------------------
-interface CorrectionModalProps {
-  block: TimelineBlock | null;
-  onClose: () => void;
-  onSuccess: () => void;
-}
-
-function CorrectionModal({ block, onClose, onSuccess }: CorrectionModalProps) {
-  const [selectedModality, setSelectedModality] = useState<string>(
-    block?.modality.primary?.value ?? "development"
-  );
-  const [topicContext, setTopicContext] = useState<string>(
-    block?.modality.context?.value ?? ""
-  );
-  const [reason, setReason] = useState<string>("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  if (!block) return null;
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsSubmitting(true);
-    setError(null);
-    try {
-      // 1. Submit primary modality override
-      await createActivityOverride({
-        targetTimeWindowStart: block.startTime,
-        targetTimeWindowEnd: block.endTime,
-        targetApplication: block.primaryApplication,
-        targetClaimFamily: "CLASSIFICATION",
-        targetClaimType: "MODALITY_PRIMARY",
-        overriddenValue: selectedModality,
-        reason: reason.trim() || undefined,
-      });
-
-      // 2. Submit topic context override if provided
-      if (topicContext.trim()) {
-        await createActivityOverride({
-          targetTimeWindowStart: block.startTime,
-          targetTimeWindowEnd: block.endTime,
-          targetApplication: block.primaryApplication,
-          targetClaimFamily: "INTENT_ASSOCIATION",
-          targetClaimType: "TOPIC_CONTEXT",
-          overriddenValue: topicContext.trim(),
-          reason: reason.trim() || undefined,
-        });
-      }
-
-      onSuccess();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to save classification override");
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4 animate-in fade-in duration-100">
-      <div className="bg-bg-card border border-border-default rounded-lg max-w-lg w-full p-5 shadow-2xl space-y-4">
-        <div className="flex items-center justify-between pb-3 border-b border-border-subtle">
-          <div className="flex items-center gap-2">
-            <Edit3 className="w-4 h-4 text-accent-default" />
-            <h3 className="text-sm font-semibold text-text-primary">Correct Classification</h3>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1 rounded text-text-tertiary hover:text-text-primary hover:bg-bg-secondary transition-colors"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="text-xs space-y-1 bg-bg-secondary/70 p-3 rounded border border-border-subtle font-mono">
-          <div className="flex justify-between">
-            <span className="text-text-tertiary">Time Interval:</span>
-            <span className="text-text-primary font-semibold">
-              {formatTimeInterval(block.startTime, block.endTime)}
-            </span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-text-tertiary">Application:</span>
-            <span className="text-text-primary font-semibold">{block.primaryApplication}</span>
-          </div>
-          {block.cleanTitle && (
-            <div className="flex justify-between truncate">
-              <span className="text-text-tertiary">Title:</span>
-              <span className="text-text-secondary truncate max-w-[280px]">{block.cleanTitle}</span>
-            </div>
-          )}
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
-          <div>
-            <label className="block text-text-secondary font-medium mb-1">
-              Assigned Modality
-            </label>
-            <select
-              value={selectedModality}
-              onChange={(e) => setSelectedModality(e.target.value)}
-              className="w-full bg-bg-secondary border border-border-default rounded px-3 py-2 text-text-primary focus:outline-hidden focus:border-accent-default"
-            >
-              {Object.keys(modalityConfig).map((mod) => (
-                <option key={mod} value={mod}>
-                  {modalityConfig[mod]?.label ?? mod}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-text-secondary font-medium mb-1">
-              Topic / Project Context (Optional)
-            </label>
-            <input
-              type="text"
-              placeholder="e.g. ProductiveHix, System Blueprint, Research"
-              value={topicContext}
-              onChange={(e) => setTopicContext(e.target.value)}
-              className="w-full bg-bg-secondary border border-border-default rounded px-3 py-2 text-text-primary placeholder:text-text-tertiary focus:outline-hidden focus:border-accent-default font-mono"
-            />
-          </div>
-
-          <div>
-            <label className="block text-text-secondary font-medium mb-1">
-              Correction Reason (Optional)
-            </label>
-            <input
-              type="text"
-              placeholder="e.g. Researching framework documentation for project"
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              className="w-full bg-bg-secondary border border-border-default rounded px-3 py-2 text-text-primary placeholder:text-text-tertiary focus:outline-hidden focus:border-accent-default"
-            />
-          </div>
-
-          {error && (
-            <div className="p-2.5 rounded bg-error/10 border border-error/20 text-error flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
-
-          <div className="flex items-center justify-end gap-2 pt-3 border-t border-border-subtle">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isSubmitting}
-              className="px-3 py-1.5 rounded text-text-secondary hover:text-text-primary hover:bg-bg-secondary transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="px-3.5 py-1.5 rounded font-medium text-white bg-accent-default hover:bg-accent-hover transition-colors shadow-2xs flex items-center gap-1.5"
-            >
-              {isSubmitting && <RefreshCw className="w-3 h-3 animate-spin" />}
-              Save Override
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-  );
-}
-
-// -----------------------------------------------------------------------------
-// KEYBOARD SHORTCUTS MODAL (Linear Style)
-// -----------------------------------------------------------------------------
-function KeyboardShortcutsModal({ onClose }: { onClose: () => void }) {
-  const shortcuts = [
-    { key: "j / ↓", desc: "Select next block" },
-    { key: "k / ↑", desc: "Select previous block" },
-    { key: "Enter / Space", desc: "Toggle block detail drawer" },
-    { key: "c / e", desc: "Correct selected block" },
-    { key: "r", desc: "Create rule from selected block" },
-    { key: "t", desc: "Jump to today" },
-    { key: "[", desc: "Navigate to previous day" },
-    { key: "]", desc: "Navigate to next day" },
-    { key: "?", desc: "Toggle keyboard shortcuts" },
-    { key: "Esc", desc: "Close modal / drawer" },
-  ];
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4 animate-in fade-in duration-100">
-      <div className="bg-bg-card border border-border-default rounded-lg max-w-md w-full p-5 shadow-2xl space-y-4">
-        <div className="flex items-center justify-between pb-2.5 border-b border-border-subtle">
-          <div className="flex items-center gap-2">
-            <Keyboard className="w-4 h-4 text-accent-default" />
-            <h3 className="text-sm font-semibold text-text-primary">Keyboard Navigation</h3>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1 rounded text-text-tertiary hover:text-text-primary hover:bg-bg-secondary transition-colors"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="divide-y divide-border-subtle text-xs">
-          {shortcuts.map((s) => (
-            <div key={s.key} className="flex items-center justify-between py-2">
-              <span className="text-text-secondary">{s.desc}</span>
-              <kbd className="px-2 py-0.5 font-mono text-[11px] bg-bg-secondary border border-border-default rounded text-text-primary">
-                {s.key}
-              </kbd>
-            </div>
-          ))}
-        </div>
-
-        <div className="pt-2 flex justify-end">
-          <button
-            onClick={onClose}
-            className="px-3 py-1.5 rounded text-xs font-medium text-text-primary bg-bg-secondary border border-border-default hover:bg-bg-tertiary transition-colors"
-          >
-            Got it
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// -----------------------------------------------------------------------------
-// MAIN TIMELINE PAGE
-// -----------------------------------------------------------------------------
 export function TimelineView() {
+  const todayStr = useMemo(() => new Date().toLocaleDateString("en-CA"), []);
+  const [selectedDate, setSelectedDate] = useState<string>(todayStr);
+  const [activeTab, setActiveTab] = useState<ActiveTab>("activity");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
+  const [showAwayAndGaps, setShowAwayAndGaps] = useState(true);
+  const [showFullDay, setShowFullDay] = useState(false);
+  const [selectedHourRange, setSelectedHourRange] = useState<{
+    startIndex: number;
+    endIndex: number;
+  } | null>(null);
+
+  const [drawerSelection, setDrawerSelection] = useState<DrawerSelection | null>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
+
+  const [ruleModalOpen, setRuleModalOpen] = useState(false);
+  const [ruleModalDraft, setRuleModalDraft] = useState<RuleDraftFromBlock | null>(null);
+
+  const [syncing, setSyncing] = useState(false);
+
   const queryClient = useQueryClient();
-  const [selectedDate, setSelectedDate] = useState<string>(() => getTodayString());
+  const timelineQuery = useTimeline(selectedDate);
+  const live = useLiveTelemetry({ trackSecondsAgo: true });
 
-  useEffect(() => {
-    const syncDate = () => {
-      const date = new URLSearchParams(window.location.search).get("date");
-      if (date && evidenceDate(date)) setSelectedDate(date);
-    };
-    syncDate();
-    window.addEventListener("popstate", syncDate);
-    // Persist the browser timezone once so day boundaries (ingest, worker,
-    // reads) match the user's real days. Silent: no UI surface.
-    void syncBrowserTimezone();
-    return () => window.removeEventListener("popstate", syncDate);
-  }, []);
+  const data = timelineQuery.data;
+  const timezone = data?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const blocks = useMemo(() => data?.blocks ?? [], [data?.blocks]);
+  const gaps = useMemo(() => data?.gaps ?? [], [data?.gaps]);
+  const hourly = useMemo(() => data?.hourly ?? [], [data?.hourly]);
 
-  const [activeTab, setActiveTab] = useState<"timeline" | "breakdown" | "rules">("timeline");
-  const [filterModality, setFilterModality] = useState<string>("all");
-  const [searchQuery, setSearchQuery] = useState<string>("");
-  const [density, setDensity] = useState<"compact" | "comfortable">("comfortable");
-  const [selectedBlockIndex, setSelectedBlockIndex] = useState<number | null>(null);
-  const [expandedBlockId, setExpandedBlockId] = useState<string | null>(null);
-  const [correctingBlock, setCorrectingBlock] = useState<TimelineBlock | null>(null);
-  const [ruleModalBlock, setRuleModalBlock] = useState<TimelineBlock | null>(null);
-  const [isCreateRuleOpen, setIsCreateRuleOpen] = useState(false);
-  const [hoveredBlock, setHoveredBlock] = useState<TimelineBlock | null>(null);
-  const [isShortcutsHelpOpen, setIsShortcutsHelpOpen] = useState(false);
-
-  const isToday = selectedDate === getTodayString();
-
-  // Fetch real timeline from backend via React Query
-  const { data, isLoading, isError, refetch, isFetching } = useTimeline(selectedDate);
-
-  // Date Navigation Handlers
-  const handlePrevDay = () => {
-    const [y, m, d] = selectedDate.split("-").map(Number);
-    if (!y || !m || !d) return;
-    const date = new Date(y, m - 1, d);
-    date.setDate(date.getDate() - 1);
-    const prevStr = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-    setSelectedDate(prevStr);
-    setSelectedBlockIndex(null);
-  };
-
-  const handleNextDay = () => {
-    if (isToday) return;
-    const [y, m, d] = selectedDate.split("-").map(Number);
-    if (!y || !m || !d) return;
-    const date = new Date(y, m - 1, d);
-    date.setDate(date.getDate() + 1);
-    const nextStr = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-    setSelectedDate(nextStr);
-    setSelectedBlockIndex(null);
-  };
-
-  const handleGoToday = () => {
-    setSelectedDate(getTodayString());
-    setSelectedBlockIndex(null);
-  };
-
-  const blocks = useMemo(() => {
-    if (data?.blocks && data.blocks.length > 0) {
-      return data.blocks;
-    }
-    const segments = data?.segments || [];
-    if (segments.length === 0) return [];
-
-    // Map raw/legacy segments to TimelineBlock shape for seamless visual presentation when blocks are not yet materialized
-    return segments.map((seg): TimelineBlock => {
-      const isAfk = Boolean(seg.isAfk || seg.category === "break");
-      const categoryModalityMap: Record<string, string> = {
-        focused: "development",
-        browser: "reading_research",
-        leisure: "media_consumption",
-        break: "idle_away",
-        communication: "communication",
-        general: "unknown",
-      };
-      const modValue = categoryModalityMap[seg.category] ?? "unknown";
-      return {
-        id: seg.id,
-        startTime: seg.start,
-        endTime: seg.end,
-        wallClockDurationMs: seg.durationMs,
-        observedActiveDurationMs: isAfk ? 0 : seg.durationMs,
-        pausedDurationMs: seg.pausedMs ?? (isAfk ? seg.durationMs : 0),
-        track: "desktop",
-        primaryApplication: seg.application || "Activity",
-        cleanTitle: seg.displayTitle || seg.primaryTitle || seg.title || "Activity",
-        domain: seg.domain ?? null,
-        sanitizedUrl: null,
-        sourceChannel: seg.source || "desktop",
-        rawEventCount: seg.rawEventCount ?? 1,
-        observationSetFingerprint: seg.id,
-        isAfkBlock: isAfk,
-        activityType: seg.activityType || seg.type || "application",
-        modality: {
-          primary: {
-            value: modValue,
-            confidence: 0.8,
-            provenance: "segment_heuristic",
-            authority: "heuristic",
-          },
-          secondary: [],
-          context: null,
-        },
-        attention: null,
-        coverageGaps: [],
-        pendingInterpretation: false,
-      };
-    });
-  }, [data?.blocks, data?.segments]);
-
-  const summary = data?.summary;
-
-  // Filter semantic blocks (by modality and search query)
-  const filteredBlocks = useMemo(() => {
-    return blocks.filter((b) => {
-      const primaryMod = b.modality.primary?.value ?? "unknown";
-      const matchesMod = filterModality === "all" || primaryMod === filterModality;
-      if (!matchesMod) return false;
-
-      if (!searchQuery.trim()) return true;
-      const q = searchQuery.toLowerCase().trim();
-      const titleMatch = b.cleanTitle?.toLowerCase().includes(q);
-      const appMatch = b.primaryApplication.toLowerCase().includes(q);
-      const domainMatch = b.domain?.toLowerCase().includes(q);
-      const actMatch = b.activityType?.toLowerCase().includes(q);
-      return Boolean(titleMatch || appMatch || domainMatch || actMatch);
-    });
-  }, [blocks, filterModality, searchQuery]);
-
-  // Filter counts for blocks
-  const blockModalityCounts = useMemo(() => {
-    const counts: Record<string, number> = { all: blocks.length };
-    for (const b of blocks) {
-      const mod = b.modality.primary?.value ?? "unknown";
-      counts[mod] = (counts[mod] ?? 0) + 1;
-    }
-    return counts;
-  }, [blocks]);
-
-  // Daily Flow Bar total duration
-  const totalSemanticTrackedMs = useMemo(
-    () => blocks.reduce((acc, b) => acc + (b.wallClockDurationMs || b.observedActiveDurationMs), 0),
-    [blocks]
+  const partition: TimelinePartition = useMemo(
+    () =>
+      data?.partition ?? {
+        activeMs: data?.totalDurationMs ?? 0,
+        awayMs: 0,
+        unavailableMs: 0,
+        noDataMs: 0,
+        totalWindowMs: data?.totalDurationMs ?? 0,
+      },
+    [data],
   );
 
-  // Breakdown aggregations over ACTIVE blocks only (breaks excluded).
-  // Window titles are subordinate to their application: each app carries its
-  // top contexts for drill-down, never a peer list. Shares divide by the
-  // active total so rows stay comparable with the Active Time headline.
-  const topLists = useMemo(() => {
-    const active = blocks.filter((b) => !b.isAfkBlock);
-    const denom = active.reduce((s, b) => s + (b.wallClockDurationMs || b.observedActiveDurationMs || 0), 0);
-    const byApp = new Map<string, { ms: number; mod: string; contexts: Map<string, { title: string; ms: number }> }>();
-    for (const b of active) {
-      const ms = b.wallClockDurationMs || b.observedActiveDurationMs || 0;
-      if (ms <= 0) continue;
-      const mod = b.modality.primary?.value ?? "unknown";
-      const app = b.primaryApplication || "Activity";
-      const entry = byApp.get(app) ?? {
-        ms: 0,
-        mod,
-        contexts: new Map<string, { title: string; ms: number }>(),
-      };
-      entry.ms += ms;
-      // Normalize titles before grouping: the same page arrives in variants
-      // ("X - Brave" vs "X", case/whitespace differences across desktop and
-      // tab streams). Without this the same context repeats as separate rows.
-      const cleaned = cleanWindowTitle(b.cleanTitle || "", app).replace(/\s+/g, " ").trim();
-      if (cleaned && cleaned.toLowerCase() !== app.toLowerCase()) {
-        const key = cleaned.toLowerCase();
-        entry.contexts.set(key, {
-          title: entry.contexts.get(key)?.title ?? cleaned,
-          ms: (entry.contexts.get(key)?.ms ?? 0) + ms,
-        });
+  const breakdown = useMemo(
+    () =>
+      data?.breakdown ?? {
+        totalActiveMs: partition.activeMs,
+        categories: [],
+        applications: [],
+      },
+    [data?.breakdown, partition.activeMs],
+  );
+
+  const isEmptyDay = blocks.length === 0 && gaps.length === 0;
+
+  // Displayed horizontal time-range bar bounds
+  const { rangeStartMs, rangeEndMs } = useMemo(() => {
+    if (selectedHourRange && hourly.length > 0) {
+      const s = hourly[selectedHourRange.startIndex];
+      const e = hourly[selectedHourRange.endIndex];
+      if (s && e) {
+        return { startMs: Date.parse(s.hourStart), endMs: Date.parse(e.hourEnd) };
       }
-      byApp.set(app, entry);
     }
-    const apps = [...byApp.entries()]
-      .map(([name, v]) => ({
-        name,
-        ms: v.ms,
-        mod: v.mod,
-        contexts: [...v.contexts.values()]
-          .sort((a, b) => b.ms - a.ms)
-          .slice(0, 3),
-      }))
-      .sort((a, b) => b.ms - a.ms)
-      .slice(0, 8);
-    return { apps, denom };
-  }, [blocks]);
 
-  // Expanded application for context drill-down (Breakdown tab).
-  const [expandedApp, setExpandedApp] = useState<string | null>(null);
+    const fallback = getLocalDayBoundsFallback(selectedDate);
+    const fullStart = data?.window?.fullDayStart
+      ? Date.parse(data.window.fullDayStart)
+      : fallback.startMs;
+    const fullEnd = data?.window?.fullDayEnd ? Date.parse(data.window.fullDayEnd) : fallback.endMs;
 
-  // Category donut slices (mirrors the Breakdown Categories rows).
-  const categorySlices = useMemo(() => {
-    const rows = [
-      { label: "Coding", ms: (summary?.developmentMs ?? 0) || (summary?.focusedMs ?? 0), color: "#10b981" },
-      {
-        label: "Reading",
-        ms: ((summary?.readingResearchMs ?? 0) + (summary?.writingDocumentationMs ?? 0)) || (summary?.browserMs ?? 0),
-        color: "#38bdf8",
-      },
-      {
-        label: "Calls & chat",
-        ms: (summary?.communicationModalityMs ?? 0) || (summary?.communicationMs ?? 0),
-        color: "#a78bfa",
-      },
-      {
-        label: "Media & games",
-        ms:
-          ((summary?.mediaConsumptionMs ?? 0) + (summary?.gamingMs ?? 0) + (summary?.administrationMs ?? 0)) ||
-          (summary?.leisureMs ?? 0),
-        color: "#fb7185",
-      },
-      { label: "Away", ms: summary?.breakMs ?? 0, color: "#52525b" },
-    ];
-    return rows.filter((r) => r.ms > 0);
-  }, [summary]);
-
-  // Hourly rhythm: active vs away minutes per wall-clock hour (ActivityWatch-style histogram).
-  const hourlyBuckets = useMemo(() => {
-    const buckets = Array.from({ length: 24 }, (_, h) => ({ h, active: 0, away: 0 }));
-    for (const b of blocks) {
-      const ms = b.wallClockDurationMs || b.observedActiveDurationMs || 0;
-      if (ms <= 0) continue;
-      const start = new Date(b.startTime).getTime();
-      if (!Number.isFinite(start)) continue;
-      const hour = new Date(start).getHours();
-      const mins = Math.round(ms / 60000);
-      if (b.isAfkBlock) buckets[hour]!.away += mins;
-      else buckets[hour]!.active += mins;
+    if (showFullDay || isEmptyDay) {
+      return { rangeStartMs: fullStart, rangeEndMs: fullEnd };
     }
-    return buckets;
-  }, [blocks]);
 
-  // Keyboard navigation listener (Linear principle #1: Keyboard-first)
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement;
-      if (
-        target.tagName === "INPUT" ||
-        target.tagName === "TEXTAREA" ||
-        target.tagName === "SELECT" ||
-        target.isContentEditable ||
-        correctingBlock !== null ||
-        isCreateRuleOpen ||
-        isShortcutsHelpOpen
-      ) {
-        if (e.key === "Escape") {
-          setIsShortcutsHelpOpen(false);
-          setCorrectingBlock(null);
-          setIsCreateRuleOpen(false);
-        }
-        return;
+    const recStartRaw = data?.window?.recordedStartTime ?? data?.window?.startTime;
+    const recEndRaw = data?.window?.recordedEndTime ?? data?.window?.endTime;
+    if (recStartRaw && recEndRaw) {
+      const rs = Date.parse(recStartRaw);
+      const re = Date.parse(recEndRaw);
+      if (Number.isFinite(rs) && Number.isFinite(re) && re > rs) {
+        return {
+          rangeStartMs: rs,
+          rangeEndMs: Math.max(re, rs + 60 * 60_000),
+        };
       }
+    }
 
-      if (e.key === "j" || e.key === "ArrowDown") {
-        e.preventDefault();
-        setSelectedBlockIndex((prev) => {
-          if (filteredBlocks.length === 0) return null;
-          const next = prev === null ? 0 : Math.min(prev + 1, filteredBlocks.length - 1);
-          const el = document.getElementById(`block-${filteredBlocks[next]?.id}`);
-          if (el) el.scrollIntoView({ behavior: "smooth", block: "nearest" });
-          return next;
-        });
-      } else if (e.key === "k" || e.key === "ArrowUp") {
-        e.preventDefault();
-        setSelectedBlockIndex((prev) => {
-          if (filteredBlocks.length === 0) return null;
-          const next = prev === null ? filteredBlocks.length - 1 : Math.max(prev - 1, 0);
-          const el = document.getElementById(`block-${filteredBlocks[next]?.id}`);
-          if (el) el.scrollIntoView({ behavior: "smooth", block: "nearest" });
-          return next;
-        });
-      } else if (e.key === "Enter" || e.key === " ") {
-        if (selectedBlockIndex !== null && filteredBlocks[selectedBlockIndex]) {
-          e.preventDefault();
-          const bId = filteredBlocks[selectedBlockIndex].id;
-          setExpandedBlockId((prev) => (prev === bId ? null : bId));
-        }
-      } else if (e.key === "c" || e.key === "e") {
-        if (selectedBlockIndex !== null && filteredBlocks[selectedBlockIndex]) {
-          e.preventDefault();
-          setCorrectingBlock(filteredBlocks[selectedBlockIndex]);
-        }
-      } else if (e.key === "r") {
-        if (selectedBlockIndex !== null && filteredBlocks[selectedBlockIndex]) {
-          e.preventDefault();
-          setRuleModalBlock(filteredBlocks[selectedBlockIndex]);
-          setIsCreateRuleOpen(true);
-        }
-      } else if (e.key === "t") {
-        e.preventDefault();
-        handleGoToday();
-      } else if (e.key === "[") {
-        e.preventDefault();
-        handlePrevDay();
-      } else if (e.key === "]") {
-        e.preventDefault();
-        handleNextDay();
-      } else if (e.key === "?") {
-        e.preventDefault();
-        setIsShortcutsHelpOpen(true);
-      }
+    return { rangeStartMs: fullStart, rangeEndMs: fullEnd };
+  }, [selectedHourRange, hourly, selectedDate, data?.window, showFullDay, isEmptyDay]) as {
+    rangeStartMs: number;
+    rangeEndMs: number;
+  };
+
+  // Normalize destructured windowFilterMs when selectedHourRange exists
+  const windowFilterMs = useMemo(() => {
+    if (!selectedHourRange || hourly.length === 0) return null;
+    const s = hourly[selectedHourRange.startIndex];
+    const e = hourly[selectedHourRange.endIndex];
+    if (!s || !e) return null;
+    return {
+      startMs: Date.parse(s.hourStart),
+      endMs: Date.parse(e.hourEnd),
     };
+  }, [selectedHourRange, hourly]);
 
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [filteredBlocks, selectedBlockIndex, correctingBlock, isCreateRuleOpen, isShortcutsHelpOpen]);
+  const presentFamilies = useMemo(() => {
+    const map = new Map<string, { family: string; durationMs: number }>();
+    for (const blk of blocks) {
+      if (blk.isAfkBlock) continue;
+      const fam = blk.modality.primary?.value ?? "unknown";
+      const cur = map.get(fam);
+      if (cur) {
+        cur.durationMs += blk.wallClockDurationMs;
+      } else {
+        map.set(fam, { family: fam, durationMs: blk.wallClockDurationMs });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.durationMs - a.durationMs);
+  }, [blocks]);
+
+  const filteredStream = useMemo<StreamEntry[]>(() => {
+    const items: StreamEntry[] = [];
+    for (const b of blocks) {
+      items.push({
+        kind: "block",
+        startMs: Date.parse(b.startTime),
+        endMs: Date.parse(b.endTime),
+        block: b,
+      });
+    }
+    for (const g of gaps) {
+      items.push({
+        kind: "gap",
+        startMs: Date.parse(g.startTime),
+        endMs: Date.parse(g.endTime),
+        gap: g,
+      });
+    }
+    items.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+
+    const q = searchQuery.trim().toLowerCase();
+
+    return items.filter((item) => {
+      if (windowFilterMs) {
+        if (item.endMs <= windowFilterMs.startMs || item.startMs >= windowFilterMs.endMs) {
+          return false;
+        }
+      }
+
+      if (item.kind === "gap") {
+        if (!showAwayAndGaps) return false;
+        if (categoryFilter) return false;
+        if (!q) return true;
+        const gapHay = `no data no activity recorded gap ${item.gap.explanation?.reasonCode ?? ""} ${
+          item.gap.explanation?.note ?? ""
+        }`.toLowerCase();
+        return gapHay.includes(q);
+      }
+
+      const b = item.block;
+      if (b.isAfkBlock) {
+        if (!showAwayAndGaps || categoryFilter) return false;
+        if (!q) return true;
+        return "away from computer afk idle break".includes(q);
+      }
+
+      const mod = b.modality.primary?.value ?? "unknown";
+      if (categoryFilter && mod !== categoryFilter) return false;
+
+      if (q) {
+        const friendly = formatFriendlyAppName(b.primaryApplication);
+        const hay = `${b.primaryApplication} ${friendly} ${b.cleanTitle} ${b.domain ?? ""} ${
+          b.modality.context?.value ?? ""
+        } ${b.intentLink?.taskTitle ?? ""} ${getModalityMeta(mod).label} ${
+          b.activityType ? ACTIVITY_TYPE_LABELS[b.activityType] ?? b.activityType : ""
+        }`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+
+      return true;
+    });
+  }, [blocks, gaps, windowFilterMs, showAwayAndGaps, categoryFilter, searchQuery]);
+
+  const handleDateChange = (nextDate: string) => {
+    setSelectedDate(nextDate);
+    setSelectedHourRange(null);
+    setShowFullDay(false);
+    setCategoryFilter(null);
+    setDrawerSelection(null);
+  };
+
+  const handleSync = async () => {
+    setSyncing(true);
+    try {
+      await syncActivity();
+      await queryClient.invalidateQueries({ queryKey: timelineQueries.all() });
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleOpenDrawer = (selection: DrawerSelection, el: HTMLElement) => {
+    triggerRef.current = el;
+    setDrawerSelection(selection);
+  };
+
+  const handleCreateRuleFromBlock = (draft: RuleDraftFromBlock) => {
+    setDrawerSelection(null);
+    setRuleModalDraft(draft);
+    setRuleModalOpen(true);
+  };
+
+  const isToday = selectedDate === todayStr;
+
+  const statusText = data?.stale
+    ? "Updating"
+    : data?.lastSyncedAt
+      ? `Synced at ${formatClockTime(data.lastSyncedAt, timezone)}`
+      : live.connected && isToday
+        ? "Synced"
+        : "Saved";
+
+  const activeFilterCount = (categoryFilter ? 1 : 0) + (!showAwayAndGaps ? 1 : 0);
+
+  const getActivitySummaryText = (b: TimelineBlock): string => {
+    const mod = b.modality.primary?.value ?? "unknown";
+    const meta = getModalityMeta(mod);
+    const typeLabel =
+      b.activityType && b.activityType !== "unknown" && b.activityType !== "idle_away"
+        ? ACTIVITY_TYPE_LABELS[b.activityType] ?? b.activityType
+        : meta.shortLabel;
+    const contextPart = b.modality.context?.value;
+    if (contextPart) return `${typeLabel} · ${contextPart}`;
+    if (b.domain && b.cleanTitle && b.cleanTitle !== "Unknown") return b.cleanTitle;
+    if (b.cleanTitle && b.cleanTitle !== "Unknown" && mod !== "unknown") {
+      return `${typeLabel} · ${b.cleanTitle}`;
+    }
+    if (mod === "unknown") {
+      return b.cleanTitle && b.cleanTitle !== "Unknown" ? b.cleanTitle : "Unclassified";
+    }
+    return typeLabel;
+  };
 
   return (
-    <PageContainer>
-      {/* Correction Modal */}
-      {correctingBlock && (
-        <CorrectionModal
-          block={correctingBlock}
-          onClose={() => setCorrectingBlock(null)}
-          onSuccess={() => {
-            setCorrectingBlock(null);
-            queryClient.invalidateQueries({ queryKey: ["activity", "timeline"] });
-            refetch();
-          }}
-        />
-      )}
+    <div className="min-h-screen bg-[var(--tasks-canvas)] text-[var(--tasks-text-primary)]">
+      <div className="mx-auto max-w-6xl px-4 sm:px-8 py-6 sm:py-8 space-y-6">
+        {/* TOP HEADER (Matches Activity/Breakdown/Rules/Mobile mockups) */}
+        <header className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-4 min-w-0">
+            <h1 className="text-2xl sm:text-[26px] font-semibold tracking-tight">Timeline</h1>
 
-      {/* Create Rule Modal */}
-      {isCreateRuleOpen && (
-        <CreateRuleModal
-          initialBlock={ruleModalBlock}
-          isOpen={isCreateRuleOpen}
-          onClose={() => {
-            setIsCreateRuleOpen(false);
-            setRuleModalBlock(null);
-          }}
-          onSuccess={() => {
-            setIsCreateRuleOpen(false);
-            setRuleModalBlock(null);
-            queryClient.invalidateQueries({ queryKey: ["activity", "timeline"] });
-            refetch();
-          }}
-        />
-      )}
-
-      {/* Keyboard Shortcuts Legend Modal */}
-      {isShortcutsHelpOpen && (
-        <KeyboardShortcutsModal onClose={() => setIsShortcutsHelpOpen(false)} />
-      )}
-
-      {/* 1. Universal Page Header with Breadcrumbs & Actions */}
-      <PageHeader
-        title="Timeline"
-        subtitle="Deterministic observation-backed temporal blocks and semantic activity"
-        breadcrumbs={[
-          { label: "Home", href: "/" },
-          { label: "Timeline" },
-        ]}
-        dateContext={activeTab !== "rules" ? formatDateLong(selectedDate) : undefined}
-        actions={
-          <div className="flex items-center gap-2">
-            {activeTab === "timeline" && isToday && (
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                Live
-              </span>
-            )}
-
+            {/* Inline Date Selector (Shown on Activity & Breakdown; hidden on Rules per design kit) */}
             {activeTab !== "rules" && (
-              <>
-                {/* Date Controls */}
-                <div className="inline-flex items-center rounded-lg border border-border-default bg-bg-card p-0.5 shadow-2xs">
-                  <button
-                    onClick={handlePrevDay}
-                    title="Previous Day (Press [)"
-                    className="p-1 rounded text-text-secondary hover:text-text-primary hover:bg-bg-secondary transition-colors cursor-pointer"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5" />
-                  </button>
+              <div className="inline-flex items-center gap-1 text-xs text-[var(--tasks-text-primary)]">
+                <button
+                  type="button"
+                  aria-label="Previous day"
+                  onClick={() => handleDateChange(shiftLocalDate(selectedDate, -1))}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--tasks-text-secondary)] hover:bg-[var(--tasks-sidebar)] hover:text-[var(--tasks-text-primary)]"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
 
-                  <label className="relative flex items-center gap-1.5 px-2.5 py-0.5 cursor-pointer group">
-                    <Calendar className="w-3 h-3 text-accent-default" />
-                    <span className="text-xs font-mono font-medium text-text-primary">
-                      {selectedDate}
-                    </span>
-                    <input
-                      type="date"
-                      value={selectedDate}
-                      max={getTodayString()}
-                      onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
-                      className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
-                    />
-                  </label>
-
-                  <button
-                    onClick={handleNextDay}
-                    disabled={isToday}
-                    title="Next Day (Press ])"
-                    className={`p-1 rounded transition-colors cursor-pointer ${
-                      isToday
-                        ? "text-text-tertiary cursor-not-allowed opacity-30"
-                        : "text-text-secondary hover:text-text-primary hover:bg-bg-secondary"
-                    }`}
-                  >
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                {!isToday && (
-                  <button
-                    onClick={handleGoToday}
-                    title="Jump to Today (Press t)"
-                    className="px-2.5 py-1 rounded-lg text-xs font-medium text-accent-default bg-accent-subtle border border-accent-default/30 hover:bg-accent-default/20 transition-all cursor-pointer"
-                  >
-                    Today
-                  </button>
-                )}
+                <label className="relative inline-flex items-center gap-1.5 rounded-md px-2 py-1 hover:bg-[var(--tasks-sidebar)] cursor-pointer">
+                  <Calendar className="h-3.5 w-3.5 text-[var(--tasks-text-secondary)]" />
+                  <span className="hidden sm:inline font-medium">
+                    {formatDisplayDate(selectedDate, "full")}
+                  </span>
+                  <span className="sm:hidden font-medium">
+                    {formatDisplayDate(selectedDate, "short")}
+                  </span>
+                  <input
+                    id="timeline-date-input"
+                    name="timelineDate"
+                    type="date"
+                    aria-label="Select timeline date"
+                    value={selectedDate}
+                    max={todayStr}
+                    onChange={(e) => e.target.value && handleDateChange(e.target.value)}
+                    className="absolute inset-0 opacity-0 cursor-pointer"
+                  />
+                </label>
 
                 <button
-                  onClick={() => refetch()}
-                  disabled={isFetching}
-                  title="Refresh Timeline"
-                  className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary bg-bg-card border border-border-default hover:bg-bg-secondary transition-all cursor-pointer"
+                  type="button"
+                  aria-label="Next day"
+                  disabled={isToday}
+                  onClick={() => handleDateChange(shiftLocalDate(selectedDate, 1))}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--tasks-text-secondary)] hover:bg-[var(--tasks-sidebar)] hover:text-[var(--tasks-text-primary)] disabled:opacity-30"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? "animate-spin text-accent-default" : ""}`} />
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Right Header Action */}
+          <div className="flex items-center gap-3 shrink-0">
+            {activeTab === "rules" ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setRuleModalDraft(null);
+                  setRuleModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--tasks-button-bg)] px-3.5 py-2 text-xs font-semibold text-[var(--tasks-button-text)] hover:opacity-95"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>New rule</span>
+              </button>
+            ) : (
+              <>
+                <span
+                  data-testid="timeline-status-pill"
+                  className="hidden sm:inline-flex items-center gap-2 text-xs text-[var(--tasks-text-secondary)]"
+                >
+                  <span
+                    className={`inline-block h-2 w-2 rounded-full ${
+                      data?.stale
+                        ? "bg-[var(--timeline-cat-administration)] animate-pulse"
+                        : "bg-[var(--tasks-done)]"
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>{statusText}</span>
+                </span>
+                <button
+                  type="button"
+                  aria-label="Sync timeline"
+                  onClick={handleSync}
+                  disabled={syncing}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--tasks-divider)] text-[var(--tasks-text-secondary)] hover:bg-[var(--tasks-sidebar)] hover:text-[var(--tasks-text-primary)] disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
                 </button>
               </>
             )}
-
-            <button
-              onClick={() => {
-                setRuleModalBlock(null);
-                setIsCreateRuleOpen(true);
-              }}
-              title="New Categorization Rule"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-text-primary bg-bg-card border border-border-default hover:bg-bg-secondary hover:border-border-strong transition-all cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5 text-accent-default" />
-              <span className="hidden sm:inline">Add Category</span>
-            </button>
-
           </div>
-        }
-      >
-        {/* Linear-Style Segmented View Switcher */}
-        <div className="flex items-center gap-1 p-0.5 rounded-lg bg-bg-card border border-border-subtle w-fit mt-1">
-          <button
-            onClick={() => setActiveTab("timeline")}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
-              activeTab === "timeline"
-                ? "bg-bg-secondary text-text-primary shadow-2xs border border-border-default font-semibold"
-                : "text-text-muted hover:text-text-primary border border-transparent"
-            }`}
-          >
-            <Clock className="w-3.5 h-3.5 text-accent-default" />
-            <span>Activity Timeline</span>
-          </button>
+        </header>
 
-          <button
-            onClick={() => setActiveTab("breakdown")}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
-              activeTab === "breakdown"
-                ? "bg-bg-secondary text-text-primary shadow-2xs border border-border-default font-semibold"
-                : "text-text-muted hover:text-text-primary border border-transparent"
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5 text-accent-default" />
-            <span>Breakdown</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab("rules")}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
-              activeTab === "rules"
-                ? "bg-bg-secondary text-text-primary shadow-2xs border border-border-default font-semibold"
-                : "text-text-muted hover:text-text-primary border border-transparent"
-            }`}
-          >
-            <Sliders className="w-3.5 h-3.5 text-accent-default" />
-            <span>Categories &amp; Rules</span>
-          </button>
-        </div>
-      </PageHeader>
-
-      {/* RENDER VIEW: CATEGORIES & RULES */}
-      {activeTab === "rules" && (
-        <CategoriesRulesManager
-          onRuleChanged={() => {
-            queryClient.invalidateQueries({ queryKey: ["activity", "timeline"] });
-            refetch();
-          }}
-        />
-      )}
-
-      {/* RENDER VIEW: BREAKDOWN (aggregation, not chronology) */}
-      {activeTab === "breakdown" && (
-        <div className="space-y-6">
-          <Section>
-            <SectionHeader
-              title="Categories"
-              description="What kind of work the active time was"
-            />
-            <div className="rounded-xl border border-border-subtle bg-bg-card p-4 grid gap-5 sm:grid-cols-2 items-center">
-              <div style={{ width: "100%", height: 190 }}>
-                <ResponsiveContainer>
-                  <PieChart>
-                    <Pie
-                      data={categorySlices}
-                      dataKey="ms"
-                      nameKey="label"
-                      innerRadius={52}
-                      outerRadius={78}
-                      paddingAngle={2}
-                      strokeWidth={0}
-                    >
-                      {categorySlices.map((s) => (
-                        <Cell key={s.label} fill={s.color} />
-                      ))}
-                    </Pie>
-                    <Tooltip
-                      contentStyle={{
-                        background: "var(--bg-card)",
-                        border: "1px solid var(--border-subtle)",
-                        borderRadius: 8,
-                        fontSize: 12,
-                      }}
-                      formatter={(value) => [formatDuration((Number(value) || 0) / 1000), ""]}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
-              </div>
-              <div className="space-y-1.5">
-                {categorySlices.map((row) => (
-                  <div key={row.label} className="flex items-center justify-between gap-3 text-xs">
-                    <span className="inline-flex items-center gap-2 min-w-0">
-                      <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: row.color }} />
-                      <span className="text-text-primary font-medium">{row.label}</span>
-                    </span>
-                    <span className="font-mono text-text-secondary shrink-0">
-                      {formatDuration(row.ms / 1000)}
-                    </span>
-                  </div>
-                ))}
-                {categorySlices.length === 0 && (
-                  <p className="text-xs text-text-muted">Nothing recorded for this day yet.</p>
-                )}
-              </div>
-            </div>
-          </Section>
-
-          <Section>
-            <SectionHeader
-              title="Day rhythm"
-              description="Active vs away minutes per hour, like ActivityWatch"
-            />
-            <div className="rounded-xl border border-border-subtle bg-bg-card p-4">
-              <div style={{ width: "100%", height: 170 }}>
-                <ResponsiveContainer>
-                  <BarChart data={hourlyBuckets} margin={{ top: 4, right: 4, bottom: 0, left: -28 }}>
-                    <XAxis
-                      dataKey="h"
-                      tickFormatter={(h) => (Number(h) % 3 === 0 ? `${h}h` : "")}
-                      tick={{ fontSize: 10, fill: "var(--text-tertiary)" }}
-                      axisLine={false}
-                      tickLine={false}
-                      interval={0}
-                    />
-                    <YAxis
-                      tick={{ fontSize: 10, fill: "var(--text-tertiary)" }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <Tooltip
-                      contentStyle={{
-                        background: "var(--bg-card)",
-                        border: "1px solid var(--border-subtle)",
-                        borderRadius: 8,
-                        fontSize: 12,
-                      }}
-                      formatter={(value, name) => [
-                        `${Number(value) || 0}m`,
-                        name === "active" ? "Active" : "Away",
-                      ]}
-                      labelFormatter={(h) => `${h}:00 – ${Number(h) + 1}:00`}
-                    />
-                    <Bar dataKey="active" stackId="t" fill="#10b981" radius={[2, 2, 0, 0]} />
-                    <Bar dataKey="away" stackId="t" fill="#52525b" radius={[2, 2, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-          </Section>
-
-          <Section>
-            <SectionHeader
-              title="Applications"
-              description="Where the active time went — expand an app for its window titles"
-            />
-            {topLists.apps.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-border-subtle bg-bg-card p-8 text-center text-xs text-text-muted">
-                Nothing recorded for this day yet.
-              </div>
-            ) : (
-              <div className="rounded-xl border border-border-subtle bg-bg-card divide-y divide-border-subtle overflow-hidden">
-                {topLists.apps.map((app) => {
-                  const config = modalityConfig[app.mod] ?? modalityConfig.unknown!;
-                  const pct = Math.max(2, Math.min(100, topLists.denom > 0 ? (app.ms / topLists.denom) * 100 : 0));
-                  const open = expandedApp === app.name;
-                  return (
-                    <div key={app.name}>
-                      <button
-                        type="button"
-                        onClick={() => setExpandedApp(open ? null : app.name)}
-                        className="w-full px-4 py-2.5 flex items-center gap-3 text-xs hover:bg-bg-secondary/40 transition-colors cursor-pointer"
-                      >
-                        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${config.dot}`} />
-                        <span className="text-text-primary font-medium truncate flex-1 text-left" title={app.name}>
-                          {app.name}
-                        </span>
-                        <span className="font-mono text-text-secondary shrink-0">
-                          {formatDuration(app.ms / 1000)}
-                        </span>
-                        <span className="w-24 h-1 rounded-full bg-bg-secondary overflow-hidden shrink-0 hidden sm:block">
-                          <span className={`block h-full rounded-full ${config.bar}`} style={{ width: `${pct}%` }} />
-                        </span>
-                        <ChevronDown
-                          className={`w-3.5 h-3.5 text-text-tertiary shrink-0 transition-transform ${open ? "rotate-180" : ""}`}
-                        />
-                      </button>
-                      {open && (
-                        <div className="px-4 pb-3 pl-9 space-y-1.5">
-                          {app.contexts.length === 0 ? (
-                            <p className="text-[11px] text-text-muted">No window titles recorded.</p>
-                          ) : (
-                            app.contexts.map((ctx) => (
-                              <div key={ctx.title} className="flex items-baseline justify-between gap-2 text-[11px]">
-                                <span className="text-text-secondary truncate" title={ctx.title}>
-                                  {ctx.title}
-                                </span>
-                                <span className="font-mono text-text-muted shrink-0">
-                                  {formatDuration(ctx.ms / 1000)}
-                                </span>
-                              </div>
-                            ))
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </Section>
-        </div>
-      )}
-
-      {/* RENDER VIEW: TIMELINE */}
-      {activeTab === "timeline" && (
-        <div className="space-y-6">
-          {/* 3b. Metric cards (glanceable KPIs; breaks excluded from Active Time) */}
-          <div className="rounded-xl border border-border-subtle bg-bg-card grid grid-cols-2 md:grid-cols-5 divide-y md:divide-y-0 md:divide-x divide-border-subtle overflow-hidden">
-            <div className="p-4 flex flex-col justify-between space-y-1">
-              <div className="flex items-center justify-between text-xs text-text-muted">
-                <span>Active Time</span>
-                <Clock className="w-3.5 h-3.5 text-text-muted" />
-              </div>
-              <p className="text-xl sm:text-2xl font-bold font-mono tracking-tight text-text-primary">
-                {summary ? formatDuration(summary.totalTrackedMs / 1000) : "0m"}
-              </p>
-              <span className="text-xs text-text-muted font-mono">
-                {blocks.length} {data?.blocks && data.blocks.length > 0 ? "blocks" : "segments"}
-              </span>
-            </div>
-
-            <div className="p-4 flex flex-col justify-between space-y-1">
-              <div className="flex items-center justify-between text-xs text-text-muted">
-                <span>Development</span>
-                <Code className="w-3.5 h-3.5 text-accent-default" />
-              </div>
-              <p className="text-xl sm:text-2xl font-bold font-mono tracking-tight text-text-primary">
-                {summary
-                  ? formatDuration(((summary.developmentMs ?? 0) || (summary.focusedMs ?? 0)) / 1000)
-                  : "0m"}
-              </p>
-              <span className="text-xs text-text-muted font-mono">Coding, Debugging &amp; Review</span>
-            </div>
-
-            <div className="p-4 flex flex-col justify-between space-y-1">
-              <div className="flex items-center justify-between text-xs text-text-muted">
-                <span>Reading &amp; Docs</span>
-                <Globe className="w-3.5 h-3.5 text-sky-400" />
-              </div>
-              <p className="text-xl sm:text-2xl font-bold font-mono tracking-tight text-text-primary">
-                {summary
-                  ? formatDuration(
-                      (((summary.readingResearchMs ?? 0) + (summary.writingDocumentationMs ?? 0)) ||
-                        (summary.browserMs ?? 0)) /
-                        1000
-                    )
-                  : "0m"}
-              </p>
-              <span className="text-xs text-text-muted font-mono">Docs, Specs &amp; Research</span>
-            </div>
-
-            <div className="p-4 flex flex-col justify-between space-y-1">
-              <div className="flex items-center justify-between text-xs text-text-muted">
-                <span>Comms &amp; Media</span>
-                <MessageSquare className="w-3.5 h-3.5 text-purple-400" />
-              </div>
-              <p className="text-xl sm:text-2xl font-bold font-mono tracking-tight text-text-primary">
-                {summary
-                  ? formatDuration(
-                      (((summary.communicationModalityMs ?? 0) +
-                        (summary.mediaConsumptionMs ?? 0) +
-                        (summary.gamingMs ?? 0) +
-                        (summary.administrationMs ?? 0)) ||
-                        ((summary.communicationMs ?? 0) + (summary.leisureMs ?? 0))) /
-                        1000
-                    )
-                  : "0m"}
-              </p>
-              <span className="text-xs text-text-muted font-mono">Chat, Media, Games &amp; Admin</span>
-            </div>
-
-            <div className="p-4 flex flex-col justify-between space-y-1">
-              <div className="flex items-center justify-between text-xs text-text-muted">
-                <span>Breaks &amp; Away</span>
-                <Coffee className="w-3.5 h-3.5 text-amber-400" />
-              </div>
-              <p className="text-xl sm:text-2xl font-bold font-mono tracking-tight text-text-primary">
-                {summary ? formatDuration((summary.breakMs ?? 0) / 1000) : "0m"}
-              </p>
-              <span className="text-xs text-text-muted font-mono">
-                {(() => {
-                  const rest = blocks.filter((b) => b.isAfkBlock);
-                  if (rest.length === 0) return "No breaks recorded";
-                  const longest = Math.max(
-                    ...rest.map((b) => b.wallClockDurationMs || b.observedActiveDurationMs || 0)
-                  );
-                  return `${rest.length} break${rest.length === 1 ? "" : "s"} · longest ${formatDuration(longest / 1000)}`;
-                })()}
-              </span>
-            </div>
-          </div>
-
-          {/* 4. Daily Flow Visualization Stream */}
-          {blocks.length > 0 && totalSemanticTrackedMs > 0 && (
-            <Section>
-              <SectionHeader
-                title="Daily Flow Stream"
-                description="Proportional 24-hour visual distribution of recorded semantic blocks"
-                action={
-                  <span className="font-mono text-xs text-text-muted">
-                    {formatClockTime(blocks[0]?.startTime ?? "")} &rarr;{" "}
-                    {formatClockTime(blocks[blocks.length - 1]?.endTime ?? "")}
-                  </span>
-                }
-              />
-              <div className="rounded-xl border border-border-subtle bg-bg-card p-4 space-y-3">
-                <div className="relative">
-                  {/* Proportional Stream Bar */}
-                  <div className="flex h-7 w-full rounded-lg overflow-hidden bg-bg-secondary p-0.5 gap-px">
-                    {blocks.map((block) => {
-                      const blockDuration = block.wallClockDurationMs || block.observedActiveDurationMs;
-                      const widthPercent = (blockDuration / totalSemanticTrackedMs) * 100;
-                      const primaryMod = block.modality.primary?.value ?? "unknown";
-                      const config = modalityConfig[primaryMod] ?? modalityConfig.unknown!;
-                      const isHovered = hoveredBlock?.id === block.id;
-
-                      return (
-                        <div
-                          key={block.id}
-                          onMouseEnter={() => setHoveredBlock(block)}
-                          onMouseLeave={() => setHoveredBlock(null)}
-                          onClick={() => {
-                            setExpandedBlockId(block.id);
-                            const el = document.getElementById(`block-${block.id}`);
-                            if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
-                          }}
-                          className={`relative cursor-pointer transition-all duration-100 rounded-2xs ${config.bar} ${
-                            isHovered ? "brightness-125 scale-y-110 z-10 shadow-xs" : "opacity-90 hover:opacity-100"
-                          }`}
-                          style={{ width: `${Math.max(widthPercent, 0.4)}%` }}
-                        />
-                      );
-                    })}
-                  </div>
-
-                  {/* Hover Tooltip Card */}
-                  {hoveredBlock && (
-                    <div className="absolute -top-11 left-1/2 -translate-x-1/2 z-30 pointer-events-none bg-bg-default border border-border-strong rounded-lg px-2.5 py-1 shadow-2xl flex items-center gap-2 whitespace-nowrap text-xs font-mono">
-                      <span className="font-semibold text-text-primary">{hoveredBlock.primaryApplication}</span>
-                      <span className="text-text-tertiary">&bull;</span>
-                      <span className="text-accent-default">{formatActivityDescriptor(hoveredBlock)}</span>
-                      <span className="text-text-tertiary">&bull;</span>
-                      <span className="text-text-secondary">
-                        {formatClockTime(hoveredBlock.startTime)}–{formatClockTime(hoveredBlock.endTime)}
-                      </span>
-                      <span className="text-text-tertiary">&bull;</span>
-                      <span className="text-text-primary font-bold">
-                        {formatDuration(hoveredBlock.observedActiveDurationMs / 1000)}
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                {/* Time Axis Markers */}
-                <div className="flex justify-between text-[10px] font-mono text-text-tertiary px-0.5 select-none pt-0.5">
-                  <span>12 AM</span>
-                  <span>3 AM</span>
-                  <span>6 AM</span>
-                  <span>9 AM</span>
-                  <span>12 PM</span>
-                  <span>3 PM</span>
-                  <span>6 PM</span>
-                  <span>9 PM</span>
-                  <span>12 AM</span>
-                </div>
-              </div>
-            </Section>
-          )}
-
-          {/* 5. Chronological Block Feed */}
-          <Section>
-            <SectionHeader
-              title="Activity Timeline"
-              description="Chronological semantic blocks classified by deterministic rules and heuristics"
-              action={
-                <div className="flex items-center gap-2">
-                  {/* Quick Search Input */}
-                  <div className="relative">
-                    <Search className="w-3 h-3 text-text-tertiary absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="text"
-                      placeholder="Search activity..."
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      className="bg-bg-card border border-border-default rounded-md pl-7 pr-2.5 py-1 text-xs text-text-primary placeholder:text-text-tertiary focus:outline-hidden focus:border-accent-default w-36 sm:w-48 font-mono"
-                    />
-                  </div>
-
-                  {/* Density Toggle */}
-                  <button
-                    onClick={() => setDensity((d) => (d === "comfortable" ? "compact" : "comfortable"))}
-                    title={`Switch to ${density === "comfortable" ? "Compact" : "Comfortable"} view`}
-                    className="p-1.5 rounded-md border border-border-default bg-bg-card text-text-secondary hover:text-text-primary hover:bg-bg-secondary transition-colors cursor-pointer"
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5" />
-                  </button>
-
-                  <span className="text-xs font-mono text-text-muted hidden md:inline">
-                    {filteredBlocks.length} / {blocks.length}
-                  </span>
-                </div>
-              }
-            />
-
-            {/* Modality Filter Pills */}
-            <div className="flex flex-wrap items-center gap-1.5">
+        {/* NAVIGATION TABS (Icon + Label, full-width hairline) */}
+        <nav
+          aria-label="Timeline sections"
+          role="tablist"
+          className="flex items-center gap-6 border-b border-[var(--tasks-divider)]"
+        >
+          {(
+            [
+              { id: "activity", label: "Activity", Icon: List },
+              { id: "breakdown", label: "Breakdown", Icon: BarChart2 },
+              { id: "rules", label: "Rules", Icon: SlidersHorizontal },
+            ] as const
+          ).map(({ id, label, Icon }) => {
+            const active = activeTab === id;
+            return (
               <button
-                onClick={() => setFilterModality("all")}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                  filterModality === "all"
-                    ? "bg-bg-secondary border border-border-default text-text-primary"
-                    : "text-text-secondary hover:text-text-primary hover:bg-bg-secondary/50 border border-transparent"
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveTab(id)}
+                className={`relative inline-flex items-center gap-2 pb-3 text-[13px] font-medium transition-colors border-b-2 -mb-[1px] ${
+                  active
+                    ? "border-[var(--tasks-accent)] text-[var(--tasks-text-primary)]"
+                    : "border-transparent text-[var(--tasks-text-secondary)] hover:text-[var(--tasks-text-primary)]"
                 }`}
               >
-                <span>All</span>
-                <span className="text-[10px] font-mono px-1 rounded bg-bg-tertiary text-text-tertiary">
-                  {blockModalityCounts.all ?? 0}
-                </span>
+                <Icon className="h-3.5 w-3.5" />
+                <span>{label}</span>
               </button>
+            );
+          })}
+        </nav>
 
-              {Object.entries(modalityConfig)
-                .filter(([key]) => (blockModalityCounts[key] ?? 0) > 0)
-                .map(([key, config]) => {
-                  const isActive = filterModality === key;
-                  return (
-                    <button
-                      key={key}
-                      onClick={() => setFilterModality(key)}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                        isActive
-                          ? "bg-bg-secondary border border-border-default text-text-primary"
-                          : "text-text-secondary hover:text-text-primary hover:bg-bg-secondary/50 border border-transparent"
-                      }`}
-                    >
-                      <span className={`w-1.5 h-1.5 rounded-full ${config.dot}`} />
-                      <span>{config.label}</span>
-                      <span className="text-[10px] font-mono px-1 rounded bg-bg-tertiary text-text-tertiary">
-                        {blockModalityCounts[key] ?? 0}
-                      </span>
-                    </button>
-                  );
-                })}
+        {/* LOADING / ERROR STATES */}
+        {timelineQuery.isLoading && activeTab !== "rules" && (
+          <div className="space-y-4" aria-busy="true">
+            <div className="h-16 rounded-lg bg-[var(--tasks-card)] animate-pulse" />
+            <div className="h-64 rounded-lg bg-[var(--tasks-card)] animate-pulse" />
+          </div>
+        )}
+
+        {timelineQuery.isError && activeTab !== "rules" && (
+          <div
+            role="alert"
+            className="rounded-xl border border-red-500/40 bg-red-500/10 p-5 flex items-center justify-between gap-3 text-xs"
+          >
+            <div>
+              <p className="font-semibold text-red-400">Could not load timeline for {selectedDate}</p>
+              <p className="mt-0.5 text-[var(--tasks-text-secondary)]">
+                {timelineQuery.error instanceof Error
+                  ? timelineQuery.error.message
+                  : "Network error"}
+              </p>
             </div>
+            <button
+              type="button"
+              onClick={() => timelineQuery.refetch()}
+              className="rounded-lg border border-[var(--tasks-divider)] bg-[var(--tasks-card)] px-3 py-1.5 font-medium"
+            >
+              Retry
+            </button>
+          </div>
+        )}
 
-            {/* Timeline Block Feed Content States */}
-            {isLoading ? (
-              <LoadingState label="Loading telemetry activity..." />
-            ) : isError ? (
-              <div className="bg-bg-card border border-error/20 rounded-xl p-8 text-center space-y-3">
-                <div className="w-10 h-10 rounded-full bg-error/10 border border-error/20 text-error flex items-center justify-center mx-auto">
-                  <AlertCircle className="w-5 h-5" />
+        {/* TOP HORIZONTAL PROPORTIONAL TIMELINE BAR (Activity & Breakdown) */}
+        {!timelineQuery.isLoading && !timelineQuery.isError && activeTab !== "rules" && (
+          <TimelinePartitionChart
+            blocks={blocks}
+            gaps={gaps}
+            partition={partition}
+            hourly={hourly}
+            window={data?.window}
+            timezone={timezone}
+            isEmpty={isEmptyDay}
+            stale={data?.stale}
+            lastSyncedAt={data?.lastSyncedAt}
+            showFullDay={showFullDay}
+            onToggleFullDay={setShowFullDay}
+            selectedHourRange={selectedHourRange}
+            onSelectHourRange={setSelectedHourRange}
+            rangeStartMs={rangeStartMs}
+            rangeEndMs={rangeEndMs}
+            onRefresh={handleSync}
+            onSelectEntry={handleOpenDrawer}
+          />
+        )}
+
+        {/* TAB 1: ACTIVITY */}
+        {!timelineQuery.isLoading && !timelineQuery.isError && activeTab === "activity" && (
+          <div>
+            {isEmptyDay ? (
+              <div className="border-t border-[var(--tasks-divider)] py-16 text-center space-y-4">
+                <div className="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-full border border-[var(--tasks-divider)] text-[var(--tasks-text-secondary)]">
+                  <Clock className="h-5 w-5" />
                 </div>
-                <div>
-                  <h3 className="text-sm font-semibold text-text-primary">Unable to load timeline</h3>
-                  <p className="text-xs text-text-secondary mt-1">
-                    Could not retrieve telemetry activity. Please verify backend connection.
+                <div className="space-y-1">
+                  <p className="text-base font-semibold text-[var(--tasks-text-primary)]">
+                    No activity recorded for this day
+                  </p>
+                  <p className="mx-auto max-w-md text-xs text-[var(--tasks-text-secondary)]">
+                    Choose another date or check whether a device is connected.
                   </p>
                 </div>
-                <button
-                  onClick={() => refetch()}
-                  className="px-3 py-1.5 rounded-md text-xs font-medium text-white bg-accent-default hover:bg-accent-hover transition-colors cursor-pointer"
-                >
-                  Retry Loading
-                </button>
+                <div className="flex items-center justify-center gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleDateChange(shiftLocalDate(selectedDate, -1))}
+                    className="rounded-lg bg-[var(--tasks-button-bg)] px-4 py-2 text-xs font-semibold text-[var(--tasks-button-text)] hover:opacity-95"
+                  >
+                    Previous day
+                  </button>
+                  <Link
+                    href="/devices"
+                    className="rounded-lg border border-[var(--tasks-divider)] bg-[var(--tasks-card)] px-4 py-2 text-xs font-medium text-[var(--tasks-text-primary)] hover:bg-[var(--tasks-sidebar)]"
+                  >
+                    View devices
+                  </Link>
+                </div>
               </div>
-            ) : filteredBlocks.length === 0 ? (
-              <EmptyState
-                icon={Clock}
-                title={blocks.length === 0 ? "No Activity Recorded" : "No Matching Blocks"}
-                description={
-                  blocks.length === 0
-                    ? "There is no telemetry data captured for this day."
-                    : "Try clearing your modality filter or search query."
-                }
-              />
             ) : (
-              <div className="rounded-xl border border-border-subtle bg-bg-card divide-y divide-border-subtle overflow-hidden shadow-2xs">
-                {/* Table Header Row (Linear Style) */}
-                <div className="flex items-center gap-3 px-3.5 py-2.5 bg-bg-secondary/40 text-[11px] font-mono text-text-tertiary uppercase tracking-wider select-none border-b border-border-subtle">
-                  <span className="w-28 sm:w-32 shrink-0">Time Interval</span>
-                  <span className="w-2.5 shrink-0" />
-                  <span className="w-36 shrink-0 hidden sm:inline">Application</span>
-                  <span className="flex-1 min-w-0">Activity &amp; Context</span>
-                  <span className="w-28 text-right hidden md:inline">Modality</span>
-                  <span className="w-20 text-right">Actions</span>
+              <div className="space-y-3 border-t border-[var(--tasks-divider)] pt-5">
+                {/* Activity Subheader: Count + Search + Filters */}
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-baseline gap-2.5">
+                    <h2 className="text-sm font-semibold text-[var(--tasks-text-primary)]">
+                      Activity
+                    </h2>
+                    <span className="text-xs text-[var(--tasks-text-secondary)]">
+                      {filteredStream.length}{" "}
+                      {filteredStream.length === 1 ? "interval" : "intervals"}
+                    </span>
+                    {(categoryFilter || searchQuery || selectedHourRange || !showAwayAndGaps) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCategoryFilter(null);
+                          setSearchQuery("");
+                          setSelectedHourRange(null);
+                          setShowAwayAndGaps(true);
+                        }}
+                        className="text-xs font-medium text-[var(--tasks-accent)] hover:underline"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="relative flex items-center gap-2">
+                    {/* Desktop Search */}
+                    <div className="relative hidden sm:block">
+                      <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--tasks-text-secondary)]" />
+                      <input
+                        id="activity-search-input"
+                        name="activitySearch"
+                        type="search"
+                        aria-label="Search activity"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Search activity"
+                        className="w-52 rounded-lg border border-[var(--tasks-divider)] bg-[var(--tasks-card)]/60 pl-8 pr-3 py-1.5 text-xs placeholder:text-[var(--tasks-text-secondary)]/70 focus:border-[var(--tasks-accent)] focus:outline-none"
+                      />
+                    </div>
+
+                    {/* Mobile Search Icon Toggle */}
+                    <button
+                      type="button"
+                      aria-label="Toggle activity search"
+                      onClick={() => setMobileSearchOpen((v) => !v)}
+                      className="sm:hidden inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--tasks-divider)] text-[var(--tasks-text-secondary)]"
+                    >
+                      <Search className="h-3.5 w-3.5" />
+                    </button>
+
+                    {/* Filters Dropdown Button */}
+                    <button
+                      type="button"
+                      aria-expanded={filtersOpen}
+                      onClick={() => setFiltersOpen((v) => !v)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 sm:px-3 py-1.5 text-xs font-medium transition-colors ${
+                        activeFilterCount > 0 || filtersOpen
+                          ? "border-[var(--tasks-accent)] bg-[var(--tasks-selected)] text-[var(--tasks-accent)]"
+                          : "border-[var(--tasks-divider)] bg-[var(--tasks-card)]/60 text-[var(--tasks-text-primary)] hover:bg-[var(--tasks-sidebar)]"
+                      }`}
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">
+                        Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
+                      </span>
+                    </button>
+
+                    {filtersOpen && (
+                      <div className="absolute right-0 top-10 z-30 w-64 rounded-xl border border-[var(--tasks-divider)] bg-[var(--tasks-card)] p-3.5 shadow-2xl space-y-3 text-xs">
+                        <div className="space-y-1.5">
+                          <span className="block font-medium text-[var(--tasks-text-secondary)]">
+                            Category
+                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setCategoryFilter(null)}
+                              className={`rounded-md border px-2 py-1 text-[11px] ${
+                                categoryFilter === null
+                                  ? "border-[var(--tasks-accent)] bg-[var(--tasks-selected)] text-[var(--tasks-accent)]"
+                                  : "border-[var(--tasks-divider)] text-[var(--tasks-text-secondary)]"
+                              }`}
+                            >
+                              All
+                            </button>
+                            {presentFamilies.map((f) => {
+                              const m = getModalityMeta(f.family);
+                              const active = categoryFilter === f.family;
+                              return (
+                                <button
+                                  key={f.family}
+                                  type="button"
+                                  onClick={() => setCategoryFilter(active ? null : f.family)}
+                                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] ${
+                                    active
+                                      ? "border-[var(--tasks-accent)] bg-[var(--tasks-selected)] text-[var(--tasks-accent)]"
+                                      : "border-[var(--tasks-divider)] text-[var(--tasks-text-secondary)]"
+                                  }`}
+                                >
+                                  <span
+                                    className="h-1.5 w-1.5 rounded-full"
+                                    style={{ backgroundColor: m.colorVar }}
+                                  />
+                                  <span>{m.shortLabel}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <label className="flex items-center gap-2 pt-2 border-t border-[var(--tasks-divider)] cursor-pointer text-[var(--tasks-text-secondary)]">
+                          <input
+                            type="checkbox"
+                            checked={showAwayAndGaps}
+                            onChange={(e) => setShowAwayAndGaps(e.target.checked)}
+                            className="rounded border-[var(--tasks-divider)]"
+                          />
+                          <span>Show away &amp; no-data intervals</span>
+                        </label>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
-                {/* Activity Rows */}
-                {filteredBlocks.map((block, index) => {
-                  const primaryMod = block.modality.primary?.value ?? "unknown";
-                  const modCfg = modalityConfig[primaryMod] ?? modalityConfig.unknown!;
-                  const ModIcon = modCfg.icon;
-                  const isExpanded = expandedBlockId === block.id;
-                  const isSelected = selectedBlockIndex === index;
+                {/* Mobile Search Input when Expanded */}
+                {mobileSearchOpen && (
+                  <div className="sm:hidden">
+                    <input
+                      id="activity-mobile-search-input"
+                      name="activityMobileSearch"
+                      type="search"
+                      aria-label="Search mobile activity"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Search app, domain, category..."
+                      className="w-full rounded-lg border border-[var(--tasks-divider)] bg-[var(--tasks-card)] px-3 py-2 text-xs focus:border-[var(--tasks-accent)] focus:outline-none"
+                    />
+                  </div>
+                )}
 
-                  const activeSec = Math.round(block.observedActiveDurationMs / 1000);
-                  const pausedSec = Math.round(block.pausedDurationMs / 1000);
-
-                  return (
+                {filteredStream.length === 0 ? (
+                  <div className="py-12 text-center text-xs text-[var(--tasks-text-secondary)] border-t border-[var(--tasks-divider)]">
+                    No intervals match the current filters.
+                  </div>
+                ) : (
+                  <>
+                    {/* DESKTOP TABLE (Matches Activity-dark/light.png) */}
                     <div
-                      key={block.id}
-                      id={`block-${block.id}`}
-                      className="group transition-colors"
+                      role="list"
+                      aria-label="Chronological timeline entries"
+                      className="hidden sm:block"
                     >
-                      {/* Main Clickable Row */}
-                      <div
-                        onClick={() => setExpandedBlockId(isExpanded ? null : block.id)}
-                        className={`flex items-center gap-3 px-3.5 cursor-pointer transition-colors ${
-                          density === "compact" ? "py-1.5" : "py-2.5"
-                        } ${
-                          isSelected
-                            ? "bg-bg-secondary/80 ring-1 ring-inset ring-accent-default/60"
-                            : "hover:bg-bg-secondary/40"
-                        }`}
-                      >
-                        {/* Column 1: Time Interval & Durations */}
-                        <div className="w-28 sm:w-32 shrink-0 font-mono">
-                          <div className="text-xs font-medium text-text-primary">
-                            {formatTimeInterval(block.startTime, block.endTime)}
-                          </div>
-                          <div className="text-[10px] text-text-tertiary mt-0.5 flex items-center gap-1">
-                            <span>{formatDuration(activeSec)}</span>
-                            {pausedSec > 0 && (
-                              <span className="text-amber-400">
-                                &bull; {formatDuration(pausedSec)} idle
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Column 2: Status Dot Indicator */}
-                        <div className="flex items-center justify-center w-2.5 shrink-0">
-                          <span className={`w-2 h-2 rounded-full ${modCfg.dot}`} />
-                        </div>
-
-                        {/* Column 3: Application & Domain */}
-                        <div className="w-36 shrink-0 hidden sm:flex items-center gap-1.5 truncate">
-                          <ModIcon className={`w-3.5 h-3.5 ${modCfg.color} shrink-0`} />
-                          <span className="text-xs font-medium text-text-primary truncate">
-                            {block.primaryApplication}
-                          </span>
-                        </div>
-
-                        {/* Column 4: Activity Descriptor & Clean Title */}
-                        <div className="flex-1 min-w-0 flex items-center gap-2 text-xs truncate">
-                          <span className="text-accent-default font-medium shrink-0">
-                            {formatActivityDescriptor(block)}
-                          </span>
-                          {block.cleanTitle && (
-                            <>
-                              <span className="text-text-tertiary shrink-0">&bull;</span>
-                              <span className="text-text-tertiary truncate group-hover:text-text-secondary transition-colors">
-                                {block.cleanTitle}
-                              </span>
-                            </>
-                          )}
-                        </div>
-
-                        {/* Column 5: Modality Pill Badge */}
-                        <div className="w-28 text-right hidden md:flex justify-end shrink-0">
-                          <span
-                            className={`text-[10px] font-mono font-medium px-2 py-0.5 rounded border ${modCfg.badge}`}
-                          >
-                            {modCfg.label}
-                          </span>
-                        </div>
-
-                        {/* Column 6: Actions & Chevron */}
-                        <div className="w-20 shrink-0 flex items-center justify-end gap-1">
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setRuleModalBlock(block);
-                              setIsCreateRuleOpen(true);
-                            }}
-                            title="Create Rule from Activity (Press r)"
-                            className="p-1 rounded text-text-muted hover:text-accent-default hover:bg-accent-subtle opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-                          >
-                            <Sliders className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setCorrectingBlock(block);
-                            }}
-                            title="Correct Classification (Press c)"
-                            className="p-1 rounded text-text-tertiary hover:text-accent-default hover:bg-accent-subtle opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-                          <div className="text-text-tertiary group-hover:text-text-secondary transition-colors">
-                            {isExpanded ? (
-                              <ChevronUp className="w-3.5 h-3.5" />
-                            ) : (
-                              <ChevronDown className="w-3.5 h-3.5" />
-                            )}
-                          </div>
-                        </div>
+                      <div className="grid grid-cols-[120px_185px_minmax(0,1fr)_104px] gap-4 py-2.5 text-xs font-medium text-[var(--tasks-text-secondary)] border-b border-[var(--tasks-divider)]">
+                        <span>Time</span>
+                        <span>Application</span>
+                        <span>Activity and context</span>
+                        <span className="text-right pr-5">Duration</span>
                       </div>
 
-                      {/* Expandable Linear-Style Detail Drawer */}
-                      <AnimatePresence>
-                        {isExpanded && (
-                          <motion.div
-                            initial={{ opacity: 0, height: 0 }}
-                            animate={{ opacity: 1, height: "auto" }}
-                            exit={{ opacity: 0, height: 0 }}
-                            transition={{ duration: 0.12 }}
-                            className="overflow-hidden"
-                          >
-                            <div className="bg-bg-inset border-t border-border-subtle p-4 font-mono text-xs space-y-3.5">
-                              {/* 4-Cell Metadata Strip */}
-                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3 rounded-lg bg-bg-card border border-border-subtle">
-                                <div>
-                                  <span className="text-[10px] text-text-tertiary uppercase">Elapsed</span>
-                                  <p className="font-semibold text-text-primary mt-0.5">
-                                    {formatDuration(block.wallClockDurationMs / 1000)}
-                                  </p>
-                                </div>
-                                <div>
-                                  <span className="text-[10px] text-text-tertiary uppercase">Active</span>
-                                  <p className="font-semibold text-accent-default mt-0.5">
-                                    {formatDuration(block.observedActiveDurationMs / 1000)}
-                                  </p>
-                                </div>
-                                <div>
-                                  <span className="text-[10px] text-text-tertiary uppercase">Paused</span>
-                                  <p className="font-semibold text-amber-400 mt-0.5">
-                                    {formatDuration(block.pausedDurationMs / 1000)}
-                                  </p>
-                                </div>
-                                <div>
-                                  <span className="text-[10px] text-text-tertiary uppercase">Signals</span>
-                                  <p className="font-semibold text-text-secondary mt-0.5">
-                                    {block.rawEventCount} signal{block.rawEventCount === 1 ? "" : "s"} ·{" "}
-                                    {block.sourceChannel === "DESKTOP_WINDOW"
-                                      ? "this computer"
-                                      : block.sourceChannel === "BROWSER_TAB"
-                                        ? "browser tab"
-                                        : "computer + browser"}
-                                  </p>
-                                </div>
+                      <div className="divide-y divide-[var(--tasks-divider)]/75 border-b border-[var(--tasks-divider)]">
+                        {filteredStream.map((entry) => {
+                          if (entry.kind === "gap") {
+                            const g = entry.gap;
+                            const isExplained = g.reconciliationState === "EXPLAINED";
+                            return (
+                              <button
+                                key={g.id}
+                                type="button"
+                                role="listitem"
+                                onClick={(e) =>
+                                  handleOpenDrawer({ kind: "gap", gap: g }, e.currentTarget)
+                                }
+                                className="group w-full grid grid-cols-[120px_185px_minmax(0,1fr)_104px] gap-4 items-center py-3 text-left text-[13px] hover:bg-[var(--tasks-sidebar)]/40 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--tasks-accent)]"
+                              >
+                                <span className="font-mono text-xs tabular-nums text-[var(--tasks-text-secondary)]">
+                                  {formatClockTime(g.startTime, timezone)}–
+                                  {formatClockTime(g.endTime, timezone)}
+                                </span>
+
+                                <span className="inline-flex items-center gap-2.5 min-w-0 text-[var(--tasks-text-secondary)]">
+                                  <span
+                                    className="inline-block h-2.5 w-2.5 shrink-0 rounded-[3px] border border-[var(--tasks-divider)] timeline-hatch-nodata"
+                                    aria-hidden="true"
+                                  />
+                                  <span className="truncate">No data</span>
+                                </span>
+
+                                <span className="text-[var(--tasks-text-secondary)] truncate">
+                                  {isExplained && g.explanation?.note
+                                    ? g.explanation.note
+                                    : "No activity recorded"}
+                                </span>
+
+                                <span className="flex items-center justify-end gap-2 tabular-nums text-xs text-[var(--tasks-text-secondary)]">
+                                  <span>{formatTableDuration(g.durationMs)}</span>
+                                  <ChevronRight className="h-3.5 w-3.5 opacity-45 group-hover:opacity-100" />
+                                </span>
+                              </button>
+                            );
+                          }
+
+                          const b = entry.block;
+                          const mod = b.modality.primary?.value ?? "unknown";
+                          const isAway = b.isAfkBlock;
+                          const visual = getBlockVisualMeta(b);
+                          const appLabel = isAway
+                            ? "Away"
+                            : formatFriendlyAppName(b.primaryApplication);
+                          const summaryLabel = isAway
+                            ? "Away from computer"
+                            : getActivitySummaryText(b);
+
+                          return (
+                            <button
+                              key={b.id}
+                              type="button"
+                              role="listitem"
+                              onClick={(e) =>
+                                handleOpenDrawer({ kind: "block", block: b }, e.currentTarget)
+                              }
+                              className="group w-full grid grid-cols-[120px_185px_minmax(0,1fr)_104px] gap-4 items-center py-3 text-left text-[13px] hover:bg-[var(--tasks-sidebar)]/40 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--tasks-accent)]"
+                            >
+                              <span className="font-mono text-xs tabular-nums text-[var(--tasks-text-secondary)]">
+                                {formatClockTime(b.startTime, timezone)}–
+                                {formatClockTime(b.endTime, timezone)}
+                              </span>
+
+                              <span
+                                className={`inline-flex items-center gap-2.5 min-w-0 ${
+                                  isAway
+                                    ? "text-[var(--tasks-text-secondary)]"
+                                    : "font-medium text-[var(--tasks-text-primary)]"
+                                }`}
+                              >
+                                <span
+                                  className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[4px]"
+                                  style={{
+                                    backgroundColor: visual.bgVar,
+                                    color: visual.colorVar,
+                                  }}
+                                  aria-hidden="true"
+                                >
+                                  <TimelineCategoryIcon kind={visual.icon} className="h-3 w-3" />
+                                </span>
+                                <span className="truncate">{appLabel}</span>
+                              </span>
+
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className={`truncate ${
+                                    isAway || mod === "unknown"
+                                      ? "text-[var(--tasks-text-secondary)]"
+                                      : "text-[var(--tasks-text-primary)]"
+                                  }`}
+                                >
+                                  {summaryLabel}
+                                </span>
+                                {b.isAudible && (
+                                  <span className="inline-flex items-center gap-1 shrink-0 rounded bg-[var(--timeline-cat-media-bg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--timeline-cat-media)]">
+                                    <Volume2 className="h-2.5 w-2.5" aria-hidden="true" />
+                                    <span>Playing</span>
+                                  </span>
+                                )}
+                                {b.intentLink?.taskId && (
+                                  <span className="shrink-0 rounded bg-[var(--tasks-selected)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--tasks-accent)]">
+                                    {b.intentLink.taskTitle || b.intentLink.taskId}
+                                  </span>
+                                )}
+                                {b.secondaryAudio && b.secondaryAudio.length > 0 && (
+                                  <span className="hidden lg:inline-block shrink-0 text-[11px] text-[var(--tasks-text-secondary)]">
+                                    · Audio: {b.secondaryAudio[0]!.domain || b.secondaryAudio[0]!.application}
+                                  </span>
+                                )}
                               </div>
 
-                              {/* Semantic Claims & Inferences Strip */}
-                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                                {/* Classification (human words, never raw enum codes) */}
-                                <div className="p-3 rounded-lg bg-bg-card border border-border-subtle space-y-1">
-                                  <span className="text-[10px] text-text-tertiary uppercase">What this was</span>
-                                  <p className="font-semibold text-text-primary capitalize">
-                                    {(modalityConfig[primaryMod]?.label ?? primaryMod.replace(/_/g, " ")) || "Unsorted"}
-                                  </p>
-                                  <span className="text-[11px] text-text-tertiary">
-                                    Seen as:{" "}
-                                    <span className="text-text-secondary">
-                                      {block.activityType === "application"
-                                        ? "App use"
-                                        : block.activityType === "browser"
-                                          ? "Web page"
-                                          : block.activityType
-                                            ? block.activityType.replace(/_/g, " ")
-                                            : "Unsorted"}
-                                    </span>
+                              <span className="flex items-center justify-end gap-2 tabular-nums text-xs text-[var(--tasks-text-secondary)]">
+                                <span>{formatTableDuration(b.wallClockDurationMs)}</span>
+                                <ChevronRight className="h-3.5 w-3.5 opacity-45 group-hover:opacity-100" />
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* MOBILE COMPACT 2-LINE LIST WITH 3PX LEFT COLOR BAR (Matches Mobile-dark/light.png) */}
+                    <div
+                      role="list"
+                      aria-label="Mobile chronological timeline entries"
+                      className="sm:hidden divide-y divide-[var(--tasks-divider)]/80 border-y border-[var(--tasks-divider)]"
+                    >
+                      {filteredStream.map((entry) => {
+                        if (entry.kind === "gap") {
+                          const g = entry.gap;
+                          const isExplained = g.reconciliationState === "EXPLAINED";
+                          return (
+                            <button
+                              key={`${g.id}-m`}
+                              type="button"
+                              onClick={(e) =>
+                                handleOpenDrawer({ kind: "gap", gap: g }, e.currentTarget)
+                              }
+                              className="relative w-full py-3 pl-3.5 pr-1 text-left flex flex-col gap-0.5"
+                            >
+                              <span
+                                className="absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-full timeline-hatch-nodata border border-[var(--tasks-divider)]"
+                                aria-hidden="true"
+                              />
+                              <div className="flex items-center justify-between gap-2 text-xs">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="font-mono tabular-nums text-[var(--tasks-text-secondary)]">
+                                    {formatClockTime(g.startTime, timezone)}–
+                                    {formatClockTime(g.endTime, timezone)}
+                                  </span>
+                                  <span className="text-[var(--tasks-text-secondary)] truncate">
+                                    No data
                                   </span>
                                 </div>
-
-                                {/* Intent Association */}
-                                <div className="p-3 rounded-lg bg-bg-card border border-border-subtle space-y-1">
-                                  <span className="text-[10px] text-text-tertiary uppercase">Task link</span>
-                                  <p className="font-semibold text-text-primary">
-                                    {block.intentLink?.intentionRelationship === "UNLINKED" ||
-                                    !block.intentLink?.intentionRelationship
-                                      ? "Not linked to a task"
-                                      : block.intentLink.intentionRelationship.replace(/_/g, " ").toLowerCase()}
-                                  </p>
-                                  {block.intentLink?.targetScope && block.intentLink.targetScope !== "None" && (
-                                    <span className="text-[11px] text-text-tertiary">
-                                      Scope: <span className="text-text-secondary">{block.intentLink.targetScope}</span>
-                                    </span>
-                                  )}
-                                </div>
-
-                                {/* Attention Evidence (hidden until assessed — unknowns stay out of the UI) */}
-                                {block.attention?.focusEvidenceState &&
-                                  block.attention.focusEvidenceState !== "UNKNOWN" && (
-                                    <div className="p-3 rounded-lg bg-bg-card border border-border-subtle space-y-1">
-                                      <span className="text-[10px] text-text-tertiary uppercase">Attention</span>
-                                      <p className="font-semibold text-text-primary">
-                                        {block.attention.focusEvidenceState.replace(/_/g, " ").toLowerCase()}
-                                      </p>
-                                    </div>
-                                  )}
+                                <span className="tabular-nums text-[var(--tasks-text-secondary)] shrink-0">
+                                  {formatCompactDuration(g.durationMs)}
+                                </span>
                               </div>
+                              <p className="text-xs text-[var(--tasks-text-secondary)] truncate">
+                                {isExplained && g.explanation?.note
+                                  ? g.explanation.note
+                                  : "No activity recorded"}
+                              </p>
+                            </button>
+                          );
+                        }
 
-                              {/* Actions Footer (provenance stays in the API for debugging, not the UI) */}
-                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-border-subtle text-[11px] text-text-tertiary">
-                                <div className="flex items-center gap-3">
-                                  <button
-                                    onClick={() => {
-                                      setRuleModalBlock(block);
-                                      setIsCreateRuleOpen(true);
-                                    }}
-                                    className="inline-flex items-center gap-1 text-accent-default hover:underline cursor-pointer"
-                                  >
-                                    <Sliders className="w-3 h-3" />
-                                    <span>Create Rule from Activity</span>
-                                  </button>
-                                  <button
-                                    onClick={() => setCorrectingBlock(block)}
-                                    className="inline-flex items-center gap-1 text-accent-default hover:underline cursor-pointer"
-                                  >
-                                    <Edit3 className="w-3 h-3" />
-                                    <span>Correct Classification</span>
-                                  </button>
-                                </div>
+                        const b = entry.block;
+                        const visualM = getBlockVisualMeta(b);
+                        const isAway = b.isAfkBlock;
+
+                        return (
+                          <button
+                            key={`${b.id}-m`}
+                            type="button"
+                            onClick={(e) =>
+                              handleOpenDrawer({ kind: "block", block: b }, e.currentTarget)
+                            }
+                            className="relative w-full py-3 pl-3.5 pr-1 text-left flex flex-col gap-0.5"
+                          >
+                            <span
+                              className="absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-full"
+                              style={{ backgroundColor: visualM.colorVar }}
+                              aria-hidden="true"
+                            />
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="font-mono tabular-nums text-[var(--tasks-text-secondary)]">
+                                  {formatClockTime(b.startTime, timezone)}–
+                                  {formatClockTime(b.endTime, timezone)}
+                                </span>
+                                <span className="font-semibold text-[var(--tasks-text-primary)] truncate">
+                                  {isAway ? "Away" : formatFriendlyAppName(b.primaryApplication)}
+                                </span>
                               </div>
+                              <span className="tabular-nums text-[var(--tasks-text-secondary)] shrink-0">
+                                {formatCompactDuration(b.wallClockDurationMs)}
+                              </span>
                             </div>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
+                            <p className="text-xs text-[var(--tasks-text-secondary)] truncate">
+                              {isAway ? "Away from computer" : getActivitySummaryText(b)}
+                            </p>
+                          </button>
+                        );
+                      })}
                     </div>
-                  );
-                })}
+                  </>
+                )}
               </div>
             )}
-          </Section>
-        </div>
-      )}
-    </PageContainer>
+          </div>
+        )}
+
+        {/* TAB 2: BREAKDOWN (Categories + Applications + By hour grid) */}
+        {!timelineQuery.isLoading && !timelineQuery.isError && activeTab === "breakdown" && (
+          <TimelineBreakdown
+            breakdown={breakdown}
+            partition={partition}
+            hourly={hourly}
+            timezone={timezone}
+            rangeStartMs={rangeStartMs}
+            rangeEndMs={rangeEndMs}
+            activeFilterModality={categoryFilter}
+            onSelectCategoryForActivity={(fam) => {
+              setCategoryFilter(fam);
+              setActiveTab("activity");
+            }}
+            onSelectAppForActivity={(appName) => {
+              setSearchQuery(appName);
+              setActiveTab("activity");
+            }}
+            onSelectHourIndex={(hourIdx) => {
+              setSelectedHourRange({ startIndex: hourIdx, endIndex: hourIdx });
+              setActiveTab("activity");
+            }}
+          />
+        )}
+
+        {/* TAB 3: RULES + BUILT-IN CATEGORIES + RULE EXPLORER */}
+        {activeTab === "rules" && (
+          <CategoriesRulesManager
+            externalCreateOpen={ruleModalOpen && activeTab === "rules" && !ruleModalDraft}
+            onCloseExternalCreate={() => setRuleModalOpen(false)}
+            onRuleChanged={() => {
+              void queryClient.invalidateQueries({ queryKey: timelineQueries.all() });
+            }}
+          />
+        )}
+      </div>
+
+      {/* RIGHT DRAWER (Activity details / Correct this interval / Recording gap) */}
+      <TimelineDrawer
+        selection={drawerSelection}
+        timezone={timezone}
+        returnFocusTo={triggerRef.current}
+        onClose={() => setDrawerSelection(null)}
+        onCreateRuleFromBlock={handleCreateRuleFromBlock}
+      />
+
+      {/* QUICK NEW RULE MODAL LAUNCHED FROM DRAWER OR HEADER */}
+      <CreateRuleModal
+        open={ruleModalOpen && (activeTab !== "rules" || Boolean(ruleModalDraft))}
+        onClose={() => {
+          setRuleModalOpen(false);
+          setRuleModalDraft(null);
+        }}
+        initialDraft={ruleModalDraft}
+        onSuccess={() => {
+          void queryClient.invalidateQueries({ queryKey: timelineQueries.all() });
+        }}
+      />
+    </div>
   );
 }

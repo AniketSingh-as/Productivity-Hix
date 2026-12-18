@@ -1,13 +1,13 @@
 import { apiFetch, jsonBody } from "@shared/api/client";
 import type { Task, TaskWithSessions, TaskObservedActivityItem, TaskScheduleMove, CreateTaskInput, UpdateTaskInput, TaskFilters } from "../types";
 
-export function getTasks(filters?: TaskFilters) {
+export function getTasks(filters?: TaskFilters, signal?: AbortSignal) {
   const params = new URLSearchParams();
   if (filters?.productiveDate) params.set("productiveDate", filters.productiveDate);
   if (filters?.status) params.set("status", filters.status);
   if (filters?.goalId) params.set("goalId", filters.goalId);
   const suffix = params.size > 0 ? `?${params.toString()}` : "";
-  return apiFetch<Task[]>(`/api/tasks${suffix}`);
+  return apiFetch<Task[]>(`/api/tasks${suffix}`, signal ? { signal } : undefined);
 }
 
 export function getTask(id: string) {

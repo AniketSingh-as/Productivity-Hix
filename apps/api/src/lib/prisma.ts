@@ -17,6 +17,17 @@ export function setTestDb(mockDb: any) {
     if (!mockDb.$transaction) {
       mockDb.$transaction = async (fn: (tx: any) => any) => fn(mockDb);
     }
+    if (!mockDb.user) {
+      mockDb.user = {
+        upsert: async ({ create }: { create?: { id?: string } }) => ({
+          id: create?.id ?? "mock-user-id",
+          displayName: null,
+          avatarUrl: null,
+          createdAt: new Date(),
+        }),
+        findUnique: async () => null,
+      };
+    }
     if (!mockDb.userPreference) {
       mockDb.userPreference = {
         findUnique: async () => null,

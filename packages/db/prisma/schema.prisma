@@ -42,6 +42,7 @@ model User {
   telemetryCoverageGaps    TelemetryCoverageGap[]
   userGapExplanations      UserGapExplanation[]
   userActivityRules        UserActivityRule[]
+  userSystemRuleExceptions UserSystemRuleException[]
   userActivityOverrides    UserActivityOverride[]
   proposedDeviceHeartbeats ProposedDeviceHeartbeat[]
   timelineDayStates        TimelineDayState[]
@@ -86,6 +87,7 @@ model UserPreference {
   quietHoursEnd      String   @default("08:00") @map("quiet_hours_end")
   timezone           String?  @map("timezone")
   suppressCheckInsDuringFocus Boolean @default(true) @map("suppress_checkins_during_focus")
+  revision           Int      @default(1) @map("revision")
   createdAt          DateTime @default(now()) @map("created_at")
   updatedAt          DateTime @updatedAt @map("updated_at")
   user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -352,12 +354,15 @@ model LearningQuestion {
 }
 
 model LearningAnswer {
-  id         String          @id @default(cuid())
-  questionId String          @unique @map("question_id")
-  answer     String
-  score      Float?
-  answeredAt DateTime        @default(now()) @map("answered_at")
-  question   LearningQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  id             String           @id @default(cuid())
+  questionId     String           @unique @map("question_id")
+  answer         String?
+  evaluationMode String           @default("typed") @map("evaluation_mode")
+  selfRating     String?          @map("self_rating")
+  skipped        Boolean          @default(false) @map("skipped")
+  score          Float?
+  answeredAt     DateTime         @default(now()) @map("answered_at")
+  question       LearningQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
 
   @@map("learning_answers")
 }
@@ -834,8 +839,10 @@ model UserActivityRule {
 
   // Assigned Semantics
   assignedModality      ActivityModality?   @map("assigned_modality")
+  assignedActivityType  String?             @map("assigned_activity_type")
   assignedContext       String?             @map("assigned_context")
   defaultRelevance      ContextRelevance?   @map("default_relevance")
+  conditionJson         Json?               @map("condition_json")
 
   createdAt             DateTime            @default(now()) @map("created_at")
   updatedAt             DateTime            @updatedAt @map("updated_at")
@@ -844,6 +851,71 @@ model UserActivityRule {
 
   @@index([userId, priority])
   @@map("user_activity_rules")
+}
+
+// ----------------------------------------------------------------------------
+// 9B. USER SYSTEM RULE EXCEPTION (Per-account built-in catalog rule opt-out)
+// ----------------------------------------------------------------------------
+model UserSystemRuleException {
+  id            String   @id @default(cuid())
+  userId        String   @map("user_id")
+  systemRuleId  String   @map("system_rule_id")
+  disabled      Boolean  @default(true)
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, systemRuleId])
+  @@index([userId])
+  @@map("user_system_rule_exceptions")
+}
+
+// ----------------------------------------------------------------------------
+// 9C. ACTIVITY CATEGORY & SYSTEM CATALOG COLLECTION (Read-only Built-in Taxonomy & 423 Rules)
+// ----------------------------------------------------------------------------
+model ActivityCategory {
+  id            ActivityModality    @id
+  label         String
+  shortLabel    String              @map("short_label")
+  description   String
+  sortOrder     Int                 @map("sort_order")
+  permittedTypes String[]           @default([]) @map("permitted_types")
+  colorDark     String              @map("color_dark")
+  colorLight    String              @map("color_light")
+  subtleBgDark  String              @map("subtle_bg_dark")
+  subtleBgLight String              @map("subtle_bg_light")
+  sensorManaged Boolean             @default(false) @map("sensor_managed")
+  createdAt     DateTime            @default(now()) @map("created_at")
+  updatedAt     DateTime            @updatedAt @map("updated_at")
+
+  catalogRules  SystemCatalogRule[]
+
+  @@index([sortOrder])
+  @@map("activity_categories")
+}
+
+model SystemCatalogRule {
+  id                 String           @id
+  catalogVersion     String           @map("catalog_version")
+  sortOrder          Int              @map("sort_order")
+  matchField         String           @map("match_field") // "host" | "app"
+  matchValue         String           @map("match_value")
+  pathPattern        String?          @map("path_pattern")
+  titlePattern       String?          @map("title_pattern")
+  family             ActivityModality
+  groupName          String           @map("group_name")
+  activityType       String           @map("activity_type")
+  contextLabel       String?          @map("context_label")
+  isEnabledByDefault Boolean          @default(true) @map("is_enabled_by_default")
+  createdAt          DateTime         @default(now()) @map("created_at")
+  updatedAt          DateTime         @updatedAt @map("updated_at")
+
+  category           ActivityCategory @relation(fields: [family], references: [id], onDelete: Restrict)
+
+  @@index([family, sortOrder])
+  @@index([matchField, sortOrder])
+  @@map("system_catalog_rules")
 }
 
 // ----------------------------------------------------------------------------

@@ -87,3 +87,95 @@ test("Normal tab switch within continuity gap preserves exact duration", async (
   assert.strictEqual(event.data.domain, "github.com");
   assert.ok(event.durationMs >= 1000 && event.durationMs < 5000);
 });
+
+test("Tab audible state transition segments active span with accurate previous audible flag", async () => {
+  const tracker = new TabTracker();
+  tracker.setInstallationId("test-installation");
+
+  await tracker.handleTabActivated({
+    id: 20,
+    url: "https://www.youtube.com/watch?v=abc123",
+    title: "CS50 Lecture",
+    audible: true,
+    incognito: false,
+  } as chrome.tabs.Tab);
+
+  await new Promise((r) => setTimeout(r, 1100));
+
+  const unchanged = await tracker.handleTabUpdated(
+    20,
+    { audible: true },
+    {
+      id: 20,
+      url: "https://www.youtube.com/watch?v=abc123",
+      title: "CS50 Lecture",
+      audible: true,
+      incognito: false,
+    } as chrome.tabs.Tab,
+  );
+  assert.strictEqual(unchanged, null);
+
+  const transitioned = await tracker.handleTabUpdated(
+    20,
+    { audible: false },
+    {
+      id: 20,
+      url: "https://www.youtube.com/watch?v=abc123",
+      title: "CS50 Lecture",
+      audible: false,
+      incognito: false,
+    } as chrome.tabs.Tab,
+  );
+
+  assert.ok(transitioned, "Audible state change should emit closed previous span");
+  assert.strictEqual(transitioned.data.domain, "www.youtube.com");
+  assert.strictEqual(transitioned.data.audible, true);
+  assert.strictEqual(transitioned.data.focused, true);
+});
+
+test("Background Chrome media tab emits focused: false & audible: true without disrupting active tab", async () => {
+  const tracker = new TabTracker();
+  tracker.setInstallationId("test-installation");
+
+  // User actively reading React docs on tab 30
+  await tracker.handleTabActivated({
+    id: 30,
+    url: "https://react.dev/learn",
+    title: "Quick Start – React",
+    audible: false,
+    incognito: false,
+  } as chrome.tabs.Tab);
+
+  // Background tab 31 (Spotify) starts playing music
+  await tracker.handleTabUpdated(
+    31,
+    { audible: true },
+    {
+      id: 31,
+      url: "https://open.spotify.com/track/123",
+      title: "Lofi Track - Spotify",
+      audible: true,
+      incognito: false,
+    } as chrome.tabs.Tab,
+  );
+
+  await new Promise((r) => setTimeout(r, 1100));
+
+  // Background tab 31 stops playing music
+  const bgEnded = await tracker.handleTabUpdated(
+    31,
+    { audible: false },
+    {
+      id: 31,
+      url: "https://open.spotify.com/track/123",
+      title: "Lofi Track - Spotify",
+      audible: false,
+      incognito: false,
+    } as chrome.tabs.Tab,
+  );
+
+  assert.ok(bgEnded, "Background audible stop should emit event");
+  assert.strictEqual(bgEnded.data.domain, "open.spotify.com");
+  assert.strictEqual(bgEnded.data.audible, true);
+  assert.strictEqual(bgEnded.data.focused, false);
+});

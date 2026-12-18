@@ -1,147 +1,235 @@
-import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Coffee, Send, ArrowLeft } from "lucide-react";
-import { submitCheckIn } from "../api/client";
+import { type FormEvent, useEffect, useState } from "react";
+import { ArrowRight, CheckCircle2, Clock } from "lucide-react";
+import {
+  getInactivityGapPrompt,
+  skipPromptEvent,
+  submitCheckIn,
+} from "../api/client";
 
-export function InactivityView({
-  onComplete,
-  onCancel,
-  isStandalone,
-}: {
+export interface InactivityViewProps {
   onComplete: () => void;
-  onCancel?: () => void;
+  onCancel: () => void;
   isStandalone?: boolean;
-}) {
-  const queryClient = useQueryClient();
-  const [reason, setReason] = useState("");
+}
 
-  const handleFinish = () => {
+const AWAY_OPTIONS: ReadonlyArray<{ id: string | null; label: string }> = [
+  { id: null, label: "No label (neutral note)" },
+  { id: "break", label: "Break" },
+  { id: "useful_not_productive", label: "Offscreen work / meeting" },
+];
+
+function formatGapWindow(startIso: string | null, endIso: string | null, durationMinutes: number | null): string | null {
+  if (!startIso || !endIso) return null;
+  const start = new Date(startIso);
+  const end = new Date(endIso);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return null;
+  const fmt = (d: Date) =>
+    d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  const durLabel = durationMinutes != null && durationMinutes > 0 ? ` (${durationMinutes} min)` : "";
+  return `Detected browser pause: ${fmt(start)}–${fmt(end)}${durLabel}`;
+}
+
+export function InactivityView({ onComplete, onCancel, isStandalone }: InactivityViewProps) {
+  const [selectedAssessment, setSelectedAssessment] = useState<string | null>(null);
+  const [note, setNote] = useState("");
+  const [gapPrompt, setGapPrompt] = useState<{
+    gapStart: string | null;
+    gapEnd: string | null;
+    durationMinutes: number | null;
+  } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+  const [offlineQueued, setOfflineQueued] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    getInactivityGapPrompt()
+      .then(setGapPrompt)
+      .catch(() => {});
+  }, []);
+
+  const notifyClose = () => {
     try {
       if (typeof window !== "undefined") {
         if (window.parent && window.parent !== window) {
           window.parent.postMessage({ type: "PRODUCTIVEHIX_CLOSE_MODAL" }, "*");
         }
-        if (isStandalone) {
-          window.close();
-        }
+        window.close();
       }
-    } catch {}
-    onComplete();
+    } catch {
+      // Ignore outside popup frame
+    }
   };
 
-  const submit = useMutation({
-    mutationFn: async () => {
-      if (!reason.trim()) return;
-      return submitCheckIn({
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    const trimmedNote = note.trim();
+    if (!trimmedNote && selectedAssessment === null) {
+      setError("Write a quick note, choose a label, or select Skip.");
+      return;
+    }
+
+    setSubmitting(true);
+    setError(null);
+
+    try {
+      const res = await submitCheckIn({
         eventType: "AWAY_REVIEW",
-        activityAssessment: "break",
-        note: reason.trim(),
+        activityAssessment: selectedAssessment,
+        note: trimmedNote || undefined,
         reasons: [],
+        windowStart: gapPrompt?.gapStart ?? undefined,
+        windowEnd: gapPrompt?.gapEnd ?? undefined,
         questionVersion: "v1",
         source: "extension_away_review",
       });
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["extension-status"] });
-      handleFinish();
-    },
-  });
 
-  return (
-    <main className="content" style={{ gap: 10 }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "2px 0" }}>
-        <button
-          type="button"
-          onClick={onCancel || onComplete}
+      setOfflineQueued(Boolean(res.queuedOffline));
+      setSubmitted(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save away note.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSkip = async () => {
+    await skipPromptEvent();
+    onCancel();
+    if (isStandalone) {
+      notifyClose();
+    }
+  };
+
+  if (submitted) {
+    return (
+      <main className="content" style={{ justifyContent: "center", alignItems: "center", textAlign: "center" }}>
+        <div
           style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 4,
-            background: "transparent",
-            border: 0,
-            color: "var(--text-muted)",
-            fontSize: 11,
-            cursor: "pointer",
-            padding: 0,
+            width: 44,
+            height: 44,
+            borderRadius: "50%",
+            background: "var(--accent-subtle)",
+            color: "var(--accent-primary)",
+            display: "grid",
+            placeItems: "center",
           }}
         >
-          <ArrowLeft size={13} /> Back
+          <CheckCircle2 size={22} aria-hidden="true" />
+        </div>
+        <h2 style={{ margin: "6px 0 4px", fontSize: 18 }}>Saved</h2>
+        <p className="muted-label" style={{ margin: "0 0 12px" }}>
+          {offlineQueued ? "Saved locally and queued for upload." : "Away note recorded."}
+        </p>
+        <button
+          type="button"
+          className="primary-button"
+          onClick={() => {
+            onComplete();
+            if (isStandalone) {
+              notifyClose();
+            }
+          }}
+        >
+          Continue
         </button>
-      </div>
+      </main>
+    );
+  }
 
-      <div className="section-heading compact">
+  const gapDescription = formatGapWindow(
+    gapPrompt?.gapStart ?? null,
+    gapPrompt?.gapEnd ?? null,
+    gapPrompt?.durationMinutes ?? null,
+  );
+
+  return (
+    <main className="content">
+      <div className="view-header">
         <div>
-          <span className="section-kicker">INACTIVITY</span>
-          <h1>Welcome back.</h1>
+          <span className="section-kicker">Away note</span>
+          <h1 className="view-title">Welcome back</h1>
         </div>
       </div>
 
-      <section className="hero-card">
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--accent-primary)" }}>
-            <Coffee size={18} />
-            <span style={{ fontSize: 12, fontWeight: 500, color: "var(--text-primary)" }}>
-              You were inactive for a while.
+      <section className="hero-card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+          <Clock size={16} color="var(--accent-primary)" style={{ marginTop: 2, flexShrink: 0 }} aria-hidden="true" />
+          <div>
+            <p style={{ margin: 0, fontSize: 13, color: "var(--text-primary)" }}>
+              {gapDescription ?? "Optionally note what you were doing while away."}
+            </p>
+            <span className="muted-label" style={{ fontSize: 12 }}>
+              Leave unlabeled to record a neutral note without classifying your time.
             </span>
           </div>
-          
-          <p style={{ fontSize: 11.5, color: "var(--text-secondary)", margin: 0, lineHeight: 1.4 }}>
-            ProductiveHix detected a long gap in your activity outside of your sleep schedule. What was the reason?
-          </p>
+        </div>
 
-          <div style={{ position: "relative" }}>
-            <textarea
-              value={reason}
-              maxLength={500}
-              onChange={(e) => setReason(e.target.value.slice(0, 500))}
-              placeholder="e.g., Went for a walk, took a lunch break, read a book..."
-              disabled={submit.isPending}
-              style={{
-                width: "100%",
-                minHeight: 120,
-                background: "var(--bg-surface-elevated)",
-                border: "1px solid var(--border-default)",
-                borderRadius: 8,
-                padding: "10px",
-                color: "var(--text-primary)",
-                fontSize: 12,
-                resize: "none",
-                outline: "none",
-                boxSizing: "border-box",
-              }}
-            />
-            <div style={{
-              position: "absolute",
-              bottom: 8,
-              right: 10,
-              fontSize: 10,
-              color: reason.length >= 500 ? "var(--danger)" : "var(--text-muted)"
-            }}>
-              {reason.length}/500
+        <form onSubmit={(event) => void handleSubmit(event)} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div>
+            <span className="field-label">Optional label</span>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {AWAY_OPTIONS.map((option) => {
+                const active = selectedAssessment === option.id;
+                return (
+                  <button
+                    key={option.label}
+                    type="button"
+                    className={`filter-toggle ${active ? "active" : ""}`}
+                    style={{ minHeight: 32, padding: "4px 10px" }}
+                    onClick={() => {
+                      setSelectedAssessment(option.id);
+                      if (error) setError(null);
+                    }}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
+          <div>
+            <label htmlFor="away-note-input" className="field-label">
+              Note (optional)
+            </label>
+            <textarea
+              id="away-note-input"
+              rows={3}
+              className="textarea-input"
+              value={note}
+              onChange={(event) => {
+                setNote(event.target.value);
+                if (error) setError(null);
+              }}
+              placeholder="Lunch, offline reading, call, or leave blank..."
+              disabled={submitting}
+            />
+          </div>
+
+          {error ? <div className="banner error">{error}</div> : null}
+
+          <div style={{ display: "flex", gap: 8 }}>
             <button
               type="button"
               className="secondary-button"
-              onClick={handleFinish}
-              disabled={submit.isPending}
-              style={{ flex: 1, marginTop: 0 }}
+              style={{ flex: 1 }}
+              onClick={() => void handleSkip()}
+              disabled={submitting}
             >
               Skip
             </button>
             <button
-              type="button"
+              type="submit"
               className="primary-button"
-              onClick={() => submit.mutate()}
-              disabled={submit.isPending || !reason.trim()}
-              style={{ flex: 1, marginTop: 0 }}
+              style={{ flex: 1 }}
+              disabled={submitting}
             >
-              {submit.isPending ? "Saving..." : "Save Reason"} <Send size={12} />
+              <span>{submitting ? "Saving..." : "Save note"}</span>
+              <ArrowRight size={14} aria-hidden="true" />
             </button>
           </div>
-        </div>
+        </form>
       </section>
     </main>
   );

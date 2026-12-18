@@ -146,3 +146,134 @@ export interface TimelineBlock {
   pendingInterpretation: boolean;
 }
 
+
+export interface TimelineWindow {
+  startTime: string;
+  endTime: string;
+  recordedStartTime: string | null;
+  recordedEndTime: string | null;
+  fullDayStart: string;
+  fullDayEnd: string;
+  observedHorizon: string;
+  totalWindowMs: number;
+}
+
+export interface TimelinePartition {
+  activeMs: number;
+  awayMs: number;
+  unavailableMs: number;
+  noDataMs: number;
+  totalWindowMs: number;
+}
+
+export interface TimelineHourBucket {
+  hourStart: string;
+  hourEnd: string;
+  hourIndex: number;
+  label: string;
+  activeMs: number;
+  awayMs: number;
+  unavailableMs: number;
+  noDataMs: number;
+}
+
+export type TimelineGapCoverageState = "NO_DATA" | "UNAVAILABLE";
+export type TimelineGapReconciliationState = "UNEXPLAINED" | "EXPLAINED";
+
+export interface TimelineGapExplanationSummary {
+  id: string;
+  reasonCode: string;
+  note: string | null;
+  createdAt: string;
+}
+
+export interface TimelineGapItem {
+  id: string;
+  startTime: string;
+  endTime: string;
+  durationMs: number;
+  coverageState: TimelineGapCoverageState;
+  reconciliationState: TimelineGapReconciliationState;
+  explanation: TimelineGapExplanationSummary | null;
+}
+
+export interface TimelineBreakdownCategory {
+  family: string;
+  label: string;
+  durationMs: number;
+  shareOfActive: number;
+  blockCount: number;
+}
+
+export interface TimelineBreakdownApp {
+  key: string;
+  application: string;
+  domain: string | null;
+  family: string;
+  durationMs: number;
+  shareOfActive: number;
+  blockCount: number;
+}
+
+export interface TimelineBreakdown {
+  totalActiveMs: number;
+  categories: TimelineBreakdownCategory[];
+  applications: TimelineBreakdownApp[];
+}
+
+export type TimelineRuleDecisionOutcome =
+  | "won_modality"
+  | "won_activity_type"
+  | "won_context"
+  | "won_relevance"
+  | "lost_lower_precedence"
+  | "incompatible_type_discarded";
+
+export interface TimelineRuleDecision {
+  ruleId: string;
+  ruleName: string;
+  priority: number;
+  specificity: number;
+  outcome: TimelineRuleDecisionOutcome;
+  reason: string;
+}
+
+export interface TimelineSecondaryAudio {
+  application: string;
+  domain: string | null;
+  title: string;
+  sanitizedUrl: string | null;
+  durationMs: number;
+}
+
+export interface TimelineBlock {
+  matchedRuleIds?: string[];
+  ruleDecisions?: TimelineRuleDecision[];
+  matchedSystemRuleId?: string | null;
+  matchedSystemGroup?: string | null;
+  catalogVersion?: string | null;
+  isAudible?: boolean;
+  secondaryAudio?: TimelineSecondaryAudio[];
+}
+
+export interface TimelineResponse {
+  window?: TimelineWindow;
+  partition?: TimelinePartition;
+  hourly?: TimelineHourBucket[];
+  gaps?: TimelineGapItem[];
+  breakdown?: TimelineBreakdown;
+  lastSyncedAt?: string | null;
+  lastMaterializedAt?: string | null;
+  limitedData?: boolean;
+  notice?: string | null;
+  catalogVersion?: string | null;
+}
+
+export interface TimelineBlockIntentLink {
+  taskTitle?: string | null;
+  workSessionId?: string | null;
+}
+
+export interface TimelineSummary {
+  systemMaintenanceMs?: number;
+}

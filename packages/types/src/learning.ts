@@ -1,3 +1,6 @@
+export type LearningEvaluationMode = "typed" | "silent" | "skipped";
+export type LearningSelfRating = "need_review" | "got_it";
+
 export type LearningQuestion = {
   id: string;
   assessmentId: string;
@@ -5,6 +8,10 @@ export type LearningQuestion = {
   answer: string | null;
   expectedAnswer: string | null;
   score: number | null;
+  evaluationMode?: LearningEvaluationMode | null;
+  selfRating?: LearningSelfRating | null;
+  skipped?: boolean;
+  answeredAt?: string | null;
 };
 
 export type LearningAssessment = {

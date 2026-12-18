@@ -44,10 +44,20 @@ test("isIdleActivity: case handling and legitimate matches", () => {
   assert.equal(isIdleActivity(mockEvent("window", { app: "away from keyboard" })), true);
 });
 
-test("isIdleActivity: false-positive protection (takeaway, castaway, runaway)", () => {
+test("isIdleActivity: false-positive protection (takeaway, castaway, runaway, idle title, active afk heartbeat)", () => {
   assert.equal(isIdleActivity(mockEvent("window", { title: "Order takeaway dinner" })), false);
   assert.equal(isIdleActivity(mockEvent("window", { title: "Castaway island movie" })), false);
   assert.equal(isIdleActivity(mockEvent("window", { title: "Runaway train scenario" })), false);
+  assert.equal(
+    isIdleActivity(mockEvent("window", { app: "Chrome", title: "Idle timer documentation" })),
+    false,
+  );
+  assert.equal(
+    isIdleActivity(mockEvent("window", { app: "VS Code", title: "useIdleTimer.ts - ProductiveHix" })),
+    false,
+  );
+  assert.equal(isIdleActivity(mockEvent("afk", { state: "not-afk" })), false);
+  assert.equal(isIdleActivity(mockEvent("afk", { idleState: "active" })), false);
 });
 
 test("isCodingActivity: case handling and legitimate matches", () => {

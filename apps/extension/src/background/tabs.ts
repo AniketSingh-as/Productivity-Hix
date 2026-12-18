@@ -1,6 +1,13 @@
 import { normalizeBrowserTabEvent, sanitizeUrl, type BrowserActivityEvent } from "@repo/telemetry";
 import { recordEventCreated } from "../storage/settings";
 
+type BackgroundAudibleEntry = {
+  url: string;
+  title: string;
+  startTime: number;
+  incognito: boolean;
+};
+
 type StoredTabState = {
   tabId: number | null;
   url: string | null;
@@ -10,6 +17,7 @@ type StoredTabState = {
   windowFocused: boolean;
   audible?: boolean;
   incognito?: boolean;
+  backgroundAudibleTabs?: Record<string, BackgroundAudibleEntry>;
 };
 
 const TAB_STATE_KEY = "productivehix_tab_state";
@@ -20,7 +28,18 @@ const TAB_STATE_KEY = "productivehix_tab_state";
  * or prolonged idle, any restored state with an evidence gap older than this threshold
  * is capped/reset to prevent generating multi-hour continuous activity intervals.
  */
-export const MAX_BROWSER_CONTINUITY_GAP_MS = 5 * 60 * 1000; // 5 minutes
+export const MAX_BROWSER_CONTINUITY_GAP_MS = 5 * 60 * 1000;
+
+export function isExcludedTabUrl(url: string | undefined | null): boolean {
+  if (!url) return true;
+  return (
+    url.startsWith("chrome://") ||
+    url.startsWith("chrome-extension://") ||
+    url.startsWith("edge://") ||
+    url.startsWith("devtools://") ||
+    url.startsWith("about:")
+  );
+}
 
 export class TabTracker {
   private currentTabId: number | null = null;
@@ -31,10 +50,28 @@ export class TabTracker {
   private windowFocused: boolean = true;
   private currentAudible: boolean = false;
   private currentIncognito: boolean = false;
+  private backgroundAudibleTabs: Record<string, BackgroundAudibleEntry> = {};
   private installationId = "browser-ext-default";
 
   setInstallationId(id: string): void {
     this.installationId = id;
+  }
+
+  /**
+   * Clears in-progress tab spans (used on pause and resume so gaps across
+   * a paused interval are never collapsed into continuous activity).
+   */
+  async resetTrackingState(): Promise<void> {
+    const now = Date.now();
+    this.currentTabId = null;
+    this.currentUrl = null;
+    this.currentTitle = null;
+    this.currentAudible = false;
+    this.currentIncognito = false;
+    this.activeStartTime = now;
+    this.lastEvidenceTime = now;
+    this.backgroundAudibleTabs = {};
+    await this.savePersistedState();
   }
 
   async loadPersistedState(): Promise<void> {
@@ -50,14 +87,13 @@ export class TabTracker {
           const lastEvidence = state.lastEvidenceTime || state.activeStartTime || now;
           const gap = now - lastEvidence;
           if (gap > MAX_BROWSER_CONTINUITY_GAP_MS) {
-            // Continuity gap exceeded: evidence was interrupted by sleep, suspension, or offline state.
-            // Reset activeStartTime to now to avoid emitting an enormous false duration.
             this.activeStartTime = now;
             this.lastEvidenceTime = now;
+            this.backgroundAudibleTabs = {};
           } else {
-            // Continuous evidence preserved across benign storage refresh
             this.activeStartTime = state.activeStartTime || now;
             this.lastEvidenceTime = now;
+            this.backgroundAudibleTabs = state.backgroundAudibleTabs ?? {};
           }
           this.windowFocused = state.windowFocused ?? true;
           this.currentAudible = state.audible ?? false;
@@ -81,6 +117,7 @@ export class TabTracker {
           windowFocused: this.windowFocused,
           audible: this.currentAudible,
           incognito: this.currentIncognito,
+          backgroundAudibleTabs: this.backgroundAudibleTabs,
         };
         await chrome.storage.local.set({ [TAB_STATE_KEY]: state });
       }
@@ -94,10 +131,11 @@ export class TabTracker {
     title: string,
     startTime: number,
     endTime: number,
-    flags?: { audible?: boolean; incognito?: boolean },
+    flags?: { audible?: boolean; focused?: boolean; incognito?: boolean },
   ): BrowserActivityEvent | null {
+    if (isExcludedTabUrl(url)) return null;
     const durationMs = Math.max(0, endTime - startTime);
-    if (durationMs < 1000) return null; // Ignore sub-second noise
+    if (durationMs < 1000) return null;
 
     const event = normalizeBrowserTabEvent(this.installationId, {
       url,
@@ -105,17 +143,10 @@ export class TabTracker {
       timestamp: new Date(startTime).toISOString(),
       durationMs,
       audible: flags?.audible,
+      focused: flags?.focused,
       incognito: flags?.incognito,
     });
 
-    // Count-only capture (privacy): the event itself may carry page
-    // titles and domains that must never surface in logs. Structured
-    // diagnostics remain behind the recorded analytics event.
-    if (process.env.NODE_ENV !== "production") {
-      console.log(`[extension] telemetry event emitted (${event.eventType})`);
-    }
-
-    // Asynchronously record diagnostics
     void recordEventCreated({
       domain: event.data.domain,
       pageTitle: event.data.pageTitle,
@@ -133,19 +164,47 @@ export class TabTracker {
     let previousEvent: BrowserActivityEvent | null = null;
 
     if (this.windowFocused && this.currentUrl && this.currentTitle) {
-      // The segment that just ended carries the PREVIOUS tab's flags — the
-      // incoming tab's audible/incognito must not leak onto it.
-      previousEvent = this.createEvent(this.currentUrl, this.currentTitle, this.activeStartTime, now, {
-        audible: this.currentAudible,
-        incognito: this.currentIncognito,
-      });
+      previousEvent = this.createEvent(
+        this.currentUrl,
+        this.currentTitle,
+        this.activeStartTime,
+        now,
+        {
+          audible: this.currentAudible,
+          focused: true,
+          incognito: this.currentIncognito,
+        },
+      );
     }
 
-    this.currentTabId = tab.id ?? null;
-    this.currentUrl = tab.url ?? null;
-    this.currentTitle = tab.title ?? null;
-    this.currentAudible = tab.audible ?? false;
-    this.currentIncognito = tab.incognito ?? false;
+    if (tab.id !== undefined) {
+      const key = String(tab.id);
+      const bg = this.backgroundAudibleTabs[key];
+      if (bg) {
+        if (!previousEvent) {
+          previousEvent = this.createEvent(bg.url, bg.title, bg.startTime, now, {
+            audible: true,
+            focused: false,
+            incognito: bg.incognito,
+          });
+        }
+        delete this.backgroundAudibleTabs[key];
+      }
+    }
+
+    if (isExcludedTabUrl(tab.url)) {
+      this.currentTabId = null;
+      this.currentUrl = null;
+      this.currentTitle = null;
+      this.currentAudible = false;
+      this.currentIncognito = false;
+    } else {
+      this.currentTabId = tab.id ?? null;
+      this.currentUrl = tab.url ?? null;
+      this.currentTitle = tab.title ?? null;
+      this.currentAudible = tab.audible ?? false;
+      this.currentIncognito = tab.incognito ?? false;
+    }
     this.activeStartTime = now;
     this.lastEvidenceTime = now;
     this.windowFocused = true;
@@ -160,13 +219,80 @@ export class TabTracker {
     tab: chrome.tabs.Tab,
   ): Promise<BrowserActivityEvent | null> {
     await this.loadPersistedState();
-    if (tabId !== this.currentTabId) return null;
+    const now = Date.now();
 
-    if (changeInfo.url || changeInfo.title) {
-      return this.handleTabActivated(tab);
+    if (tabId === this.currentTabId) {
+      const audibleChanged =
+        changeInfo.audible !== undefined && Boolean(tab.audible) !== this.currentAudible;
+
+      if (changeInfo.url || changeInfo.title || audibleChanged) {
+        return this.handleTabActivated(tab);
+      }
+      return null;
+    }
+
+    const key = String(tabId);
+    const existing = this.backgroundAudibleTabs[key];
+    const isAudible = Boolean(tab.audible);
+    let closedBgEvent: BrowserActivityEvent | null = null;
+
+    if (existing) {
+      const urlChanged = Boolean(changeInfo.url && tab.url && changeInfo.url !== existing.url);
+      if (!isAudible || urlChanged) {
+        closedBgEvent = this.createEvent(existing.url, existing.title, existing.startTime, now, {
+          audible: true,
+          focused: false,
+          incognito: existing.incognito,
+        });
+        if (isAudible && tab.url && !isExcludedTabUrl(tab.url)) {
+          this.backgroundAudibleTabs[key] = {
+            url: tab.url,
+            title: tab.title ?? existing.title,
+            startTime: now,
+            incognito: Boolean(tab.incognito),
+          };
+        } else {
+          delete this.backgroundAudibleTabs[key];
+        }
+        await this.savePersistedState();
+        return closedBgEvent;
+      }
+
+      if (changeInfo.title) {
+        existing.title = changeInfo.title;
+        await this.savePersistedState();
+      }
+      return null;
+    }
+
+    if (isAudible && tab.url && !isExcludedTabUrl(tab.url)) {
+      this.backgroundAudibleTabs[key] = {
+        url: tab.url,
+        title: tab.title ?? "",
+        startTime: now,
+        incognito: Boolean(tab.incognito),
+      };
+      await this.savePersistedState();
     }
 
     return null;
+  }
+
+  async handleTabRemoved(tabId: number): Promise<BrowserActivityEvent | null> {
+    await this.loadPersistedState();
+    const now = Date.now();
+    const key = String(tabId);
+    const existing = this.backgroundAudibleTabs[key];
+    if (!existing) return null;
+
+    const evt = this.createEvent(existing.url, existing.title, existing.startTime, now, {
+      audible: true,
+      focused: false,
+      incognito: existing.incognito,
+    });
+    delete this.backgroundAudibleTabs[key];
+    await this.savePersistedState();
+    return evt;
   }
 
   async handleWindowFocusChanged(windowId: number): Promise<BrowserActivityEvent | null> {
@@ -175,12 +301,26 @@ export class TabTracker {
     this.lastEvidenceTime = now;
 
     if (windowId === chrome.windows.WINDOW_ID_NONE) {
-      // User switched focus away from browser window to desktop / another application
       if (this.windowFocused && this.currentUrl && this.currentTitle) {
-        const event = this.createEvent(this.currentUrl, this.currentTitle, this.activeStartTime, now, {
-          audible: this.currentAudible,
-          incognito: this.currentIncognito,
-        });
+        const event = this.createEvent(
+          this.currentUrl,
+          this.currentTitle,
+          this.activeStartTime,
+          now,
+          {
+            audible: this.currentAudible,
+            focused: true,
+            incognito: this.currentIncognito,
+          },
+        );
+        if (this.currentAudible && this.currentTabId !== null) {
+          this.backgroundAudibleTabs[String(this.currentTabId)] = {
+            url: this.currentUrl,
+            title: this.currentTitle,
+            startTime: now,
+            incognito: this.currentIncognito,
+          };
+        }
         this.windowFocused = false;
         await this.savePersistedState();
         return event;
@@ -190,11 +330,13 @@ export class TabTracker {
       return null;
     }
 
-    // Window gained focus
     this.windowFocused = true;
     try {
       const [activeTab] = await chrome.tabs.query({ active: true, windowId });
-      if (activeTab?.url && !activeTab.url.startsWith("chrome://")) {
+      if (activeTab?.url && !isExcludedTabUrl(activeTab.url)) {
+        if (activeTab.id !== undefined) {
+          delete this.backgroundAudibleTabs[String(activeTab.id)];
+        }
         this.currentTabId = activeTab.id ?? null;
         this.currentUrl = activeTab.url;
         this.currentTitle = activeTab.title ?? null;
@@ -210,55 +352,97 @@ export class TabTracker {
     return null;
   }
 
-  /**
-   * Periodic continuous event emit for long active browsing sessions (>30s)
-   */
-  async handlePeriodicHeartbeat(): Promise<BrowserActivityEvent | null> {
+  async handlePeriodicHeartbeatAll(): Promise<BrowserActivityEvent[]> {
     await this.loadPersistedState();
     const now = Date.now();
     this.lastEvidenceTime = now;
+    const events: BrowserActivityEvent[] = [];
 
-    // Verify whether the browser window is physically focused
     try {
       if (typeof chrome !== "undefined" && chrome.windows?.getLastFocused) {
         const lastWin = await chrome.windows.getLastFocused();
         if (lastWin && !lastWin.focused) {
           if (this.windowFocused && this.currentUrl && this.currentTitle) {
-            const event = this.createEvent(this.currentUrl, this.currentTitle, this.activeStartTime, Date.now());
-            this.windowFocused = false;
-            await this.savePersistedState();
-            return event;
+            const evt = this.createEvent(
+              this.currentUrl,
+              this.currentTitle,
+              this.activeStartTime,
+              now,
+              {
+                audible: this.currentAudible,
+                focused: true,
+                incognito: this.currentIncognito,
+              },
+            );
+            if (evt) events.push(evt);
+            if (this.currentAudible && this.currentTabId !== null) {
+              this.backgroundAudibleTabs[String(this.currentTabId)] = {
+                url: this.currentUrl,
+                title: this.currentTitle,
+                startTime: now,
+                incognito: this.currentIncognito,
+              };
+            }
           }
           this.windowFocused = false;
-          await this.savePersistedState();
-          return null;
         }
       }
-    } catch {}
-
-    if (!this.windowFocused || !this.currentUrl || !this.currentTitle) return null;
-
-    const elapsed = now - this.activeStartTime;
-    // Emit segment if on the same page for >= 30 seconds
-    if (elapsed >= 30_000) {
-      const event = this.createEvent(this.currentUrl, this.currentTitle, this.activeStartTime, now, {
-        audible: this.currentAudible,
-        incognito: this.currentIncognito,
-      });
-      this.activeStartTime = now;
-      await this.savePersistedState();
-      return event;
+    } catch {
+      // Ignore window inspection errors
     }
 
-    return null;
+    if (this.windowFocused && this.currentUrl && this.currentTitle) {
+      const elapsed = now - this.activeStartTime;
+      if (elapsed >= 30_000) {
+        const evt = this.createEvent(
+          this.currentUrl,
+          this.currentTitle,
+          this.activeStartTime,
+          now,
+          {
+            audible: this.currentAudible,
+            focused: true,
+            incognito: this.currentIncognito,
+          },
+        );
+        if (evt) events.push(evt);
+        this.activeStartTime = now;
+      }
+    }
+
+    for (const [key, entry] of Object.entries(this.backgroundAudibleTabs)) {
+      if (now - entry.startTime >= 30_000) {
+        const bgEvt = this.createEvent(entry.url, entry.title, entry.startTime, now, {
+          audible: true,
+          focused: false,
+          incognito: entry.incognito,
+        });
+        if (bgEvt) events.push(bgEvt);
+        this.backgroundAudibleTabs[key] = { ...entry, startTime: now };
+      }
+    }
+
+    await this.savePersistedState();
+    return events;
   }
 
-  getCurrentActivity(): { domain: string; pageTitle: string; durationMs: number } | null {
+  async handlePeriodicHeartbeat(): Promise<BrowserActivityEvent | null> {
+    const events = await this.handlePeriodicHeartbeatAll();
+    return events[0] ?? null;
+  }
+
+  getCurrentActivity(): {
+    domain: string;
+    pageTitle: string;
+    durationMs: number;
+    audible?: boolean;
+  } | null {
     if (!this.currentUrl) return null;
     return {
       domain: sanitizeUrl(this.currentUrl).domain,
       pageTitle: this.currentTitle || "Untitled page",
       durationMs: Math.max(0, Date.now() - this.activeStartTime),
+      audible: this.currentAudible,
     };
   }
 }

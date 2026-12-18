@@ -1,17 +1,17 @@
-﻿/**
- * Regression guard for the Backlog â†’ Today due-date promotion bug.
+/**
+ * Regression guard for the Backlog -> Today due-date promotion bug.
  *
  * Root cause (Sep 2026): `isTodayTask`/`isOverdueTask` evaluated the
  * `productiveDate > targetDate` veto BEFORE the deadline check, so editing a
- * task's due date from Oct 1 â†’ Sep 30 (today) while `productiveDate` still
- * pointed at Oct 1 left the task stuck in Upcoming â€” it never surfaced in
+ * task's due date from Oct 1 -> Sep 30 (today) while `productiveDate` still
+ * pointed at Oct 1 left the task stuck in Upcoming -- it never surfaced in
  * Today. The same veto hid past-due + future-scheduled tasks from Overdue.
  *
  * Invariant locked by these tests:
  * - A deadline due today ALWAYS qualifies for Today, regardless of a future
  *   `productiveDate` (deadline wins over schedule).
  * - A past deadline is Overdue even with a future `productiveDate`, unless
- *   the task is already scheduled for today (rolled-over â†’ Today wins).
+ *   the task is already scheduled for today (rolled-over -> Today wins).
  *
  * Run: `pnpm --filter web exec vitest run src/features/tasks/lib`
  */
@@ -30,9 +30,9 @@ const NO_GOALS = new Set<string>();
 
 /**
  * Builds a `dueAt` ISO timestamp the same way the app's editors do (local
- * wall-clock time â†’ ISO), and safely inside the productive day (local noon
+ * wall-clock time -> ISO), and safely inside the productive day (local noon
  * can never spill across a midnight/04:00 boundary in any timezone).
- * Hardcoding `â€¦T23:59:59.000Z` (UTC) would resolve to the NEXT productive
+ * Hardcoding `...T23:59:59.000Z` (UTC) would resolve to the NEXT productive
  * day in IST (+05:30) and make the test timezone-fragile.
  */
 function dueAtFor(day: string): string {
@@ -63,7 +63,7 @@ function makeTask(overrides: Partial<Task>): Task {
   } as Task;
 }
 
-describe("task-scopes: due-date promotion (Backlog â†’ Today)", () => {
+describe("task-scopes: due-date promotion (Backlog -> Today)", () => {
   it("due-today task with a future productiveDate IS a Today task (reported bug)", () => {
     const task = makeTask({
       productiveDate: "2026-10-01",

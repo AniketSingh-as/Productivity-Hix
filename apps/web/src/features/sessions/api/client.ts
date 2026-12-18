@@ -40,6 +40,24 @@ export function getSessionsObserved(ids: string[]) {
   );
 }
 
+/**
+ * Fetches observed summaries in bounded batches of 50 (matching
+ * `sessionObservedQuerySchema` server validation) so large history views
+ * never silently drop observations beyond 50 rows or fan out per row.
+ */
+export async function getSessionsObservedBatched(
+  ids: string[],
+): Promise<Record<string, SessionObservedSummary>> {
+  const unique = Array.from(new Set(ids.filter(Boolean)));
+  if (unique.length === 0) return {};
+  const chunks: string[][] = [];
+  for (let i = 0; i < unique.length; i += 50) {
+    chunks.push(unique.slice(i, i + 50));
+  }
+  const results = await Promise.all(chunks.map((chunk) => getSessionsObserved(chunk)));
+  return Object.assign({}, ...results) as Record<string, SessionObservedSummary>;
+}
+
 function notifyExtensionSessionUpdate(action: "start" | "pause" | "resume" | "end", session?: WorkSession | null) {
   if (typeof window !== "undefined") {
     try {
@@ -84,7 +102,7 @@ export async function updateSession(id: string, input: UpdateSessionInput) {
 export function finishSession(id: string, notes?: string | null) {
   return updateSession(id, {
     endedAt: new Date().toISOString(),
-    notes,
+    ...(notes !== undefined ? { notes } : {}),
   });
 }
 

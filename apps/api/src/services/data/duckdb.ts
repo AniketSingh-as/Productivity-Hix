@@ -6,6 +6,7 @@ import { getDb } from "../../lib/prisma";
 import { env } from "../../config/env";
 
 let duckdbClient: DuckDBClient | null = null;
+let duckdbInitPromise: Promise<DuckDBClient> | null = null;
 let isSynchronized = false;
 
 export function resolveDuckDBPath(): string {
@@ -23,22 +24,37 @@ export function resolveDuckDBPath(): string {
 }
 
 export async function getDuckDB(): Promise<DuckDBClient> {
-  if (!duckdbClient) {
-    const client = new DuckDBClient();
-    const dbPath = resolveDuckDBPath();
-    if (dbPath !== ":memory:") {
-      const dir = path.dirname(dbPath);
-      if (!fs.existsSync(dir)) {
-        fs.mkdirSync(dir, { recursive: true });
-      }
-    }
-    await client.initialize(dbPath);
-    duckdbClient = client;
+  if (duckdbClient) {
+    return duckdbClient;
   }
-  return duckdbClient;
+  if (!duckdbInitPromise) {
+    duckdbInitPromise = (async () => {
+      const client = new DuckDBClient();
+      const dbPath = resolveDuckDBPath();
+      if (dbPath !== ":memory:") {
+        const dir = path.dirname(dbPath);
+        if (!fs.existsSync(dir)) {
+          fs.mkdirSync(dir, { recursive: true });
+        }
+      }
+      await client.initialize(dbPath);
+      duckdbClient = client;
+      return client;
+    })().finally(() => {
+      duckdbInitPromise = null;
+    });
+  }
+  return duckdbInitPromise;
 }
 
 export async function closeDuckDB(): Promise<void> {
+  if (duckdbInitPromise) {
+    try {
+      await duckdbInitPromise;
+    } catch {
+      // ignore failed initialization on shutdown
+    }
+  }
   if (duckdbClient) {
     if (typeof duckdbClient.close === "function") {
       await duckdbClient.close();

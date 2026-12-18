@@ -20,8 +20,8 @@ let createdNotifications: string[] = [];
       set: async (items: Record<string, unknown>) => {
         Object.assign(memoryStorage, items);
       },
-      remove: async (key: string) => {
-        delete memoryStorage[key];
+      remove: async (keys: string | string[]) => {
+        for (const key of Array.isArray(keys) ? keys : [keys]) delete memoryStorage[key];
       },
     },
   },
@@ -130,7 +130,7 @@ test("CheckInQueue enqueues offline payloads and retrieves them", async () => {
   assert.equal(remaining.length, 0);
 });
 
-test("ReflectionEngine suppresses notifications when focus mode is active and suppressCheckInsDuringFocus is ON", async () => {
+test("ReflectionEngine suppresses even manual notifications while focus is active", async () => {
   const { reflectionEngine } = await import("./background/reflection-engine");
   const { focusGuard } = await import("./background/focus-guard");
 
@@ -170,7 +170,7 @@ test("ReflectionEngine suppresses notifications when focus mode is active and su
   assert.ok(allowedNotifs.length > 0, "Check-in notification should be dispatched when focus mode is ended");
 });
 
-test("ReflectionEngine allows notifications during focus mode when suppressCheckInsDuringFocus is turned OFF", async () => {
+test("ReflectionEngine ignores the legacy setting that allowed notifications during focus", async () => {
   const { reflectionEngine } = await import("./background/reflection-engine");
   const { focusGuard } = await import("./background/focus-guard");
 
@@ -194,10 +194,10 @@ test("ReflectionEngine allows notifications during focus mode when suppressCheck
     targetDurationMinutes: 25,
   } as any);
 
-  // Force trigger should now be permitted because switch is OFF
+  // Legacy preference cannot allow a reminder during focus.
   await reflectionEngine.forceTrigger();
   const notifs = createdNotifications.filter((id) => id.startsWith("productivehix-checkin-"));
-  assert.ok(notifs.length > 0, "Notification should be dispatched when suppressCheckInsDuringFocus is false");
+  assert.equal(notifs.length, 0);
 
   // Cleanup
   focusGuard.setSession(null);

@@ -192,60 +192,99 @@ export async function createSession(
   },
 ) {
   const db = getDb();
-  // One-active-session invariant: a second concurrent session would fork
-  // timers no client can pause or discard coherently (duplicate rows, split
-  // durations, 404s on stale ids). Fail loudly with 409 so every client —
-  // web, extension, desktop — converges on the existing session instead.
-  const alreadyActive = await db.workSession.findFirst({
-    where: { userId, endedAt: null },
-    orderBy: { startedAt: "desc" },
-  });
-  if (alreadyActive) {
-    const error = new Error("A focus session is already active") as Error & {
-      statusCode?: number;
-    };
-    error.statusCode = 409;
-    throw error;
-  }
-  // No inheritance from the linked task's planned duration (see note above):
-  // what is stored is exactly what the caller set, or null.
   const targetMins = input.targetDurationMinutes ?? null;
-
   const startedAt = input.startedAt ?? new Date();
   const endedAt = input.endedAt ?? null;
-  const created = await db.workSession.create({
-    data: {
-      userId,
-      taskId: input.taskId ?? null,
-      targetDurationMinutes: targetMins,
-      startedAt,
-      endedAt,
-      isPaused: false,
-      pausedAt: null,
-      lastResumedAt: startedAt,
-      notes: input.notes ?? null,
-      durationSeconds: endedAt
-        ? Math.max(0, Math.round((endedAt.getTime() - startedAt.getTime()) / 1000))
-        : 0,
-    },
-    include: {
-      task: {
-        select: {
-          title: true,
-          plannedDurationMinutes: true,
-          goal: {
-            select: { title: true },
-          },
+  const isLiveSession = endedAt === null;
+
+  const sessionData = {
+    userId,
+    taskId: input.taskId ?? null,
+    targetDurationMinutes: targetMins,
+    startedAt,
+    endedAt,
+    isPaused: false,
+    pausedAt: null,
+    lastResumedAt: startedAt,
+    notes: input.notes ?? null,
+    durationSeconds: endedAt
+      ? Math.max(0, Math.round((endedAt.getTime() - startedAt.getTime()) / 1000))
+      : 0,
+  };
+
+  const includeTask = {
+    task: {
+      select: {
+        title: true,
+        plannedDurationMinutes: true,
+        goal: {
+          select: { title: true },
         },
       },
     },
-  });
+  };
+
+  const throwActiveConflict = (active: ReturnType<typeof serializeSession> | null) => {
+    const error = new Error("A focus session is already active") as Error & {
+      statusCode?: number;
+      details?: Record<string, unknown>;
+    };
+    error.statusCode = 409;
+    error.details = { activeSession: active };
+    throw error;
+  };
+
+  let created: any;
+  try {
+    if (typeof (db as any).$transaction === "function") {
+      created = await (db as any).$transaction(async (tx: any) => {
+        if (isLiveSession) {
+          const alreadyActive = await tx.workSession.findFirst({
+            where: { userId, endedAt: null },
+            include: includeTask,
+            orderBy: { startedAt: "desc" },
+          });
+          if (alreadyActive) {
+            throwActiveConflict(serializeSession(alreadyActive));
+          }
+        }
+        return tx.workSession.create({
+          data: sessionData,
+          include: includeTask,
+        });
+      });
+    } else {
+      if (isLiveSession) {
+        const alreadyActive = await db.workSession.findFirst({
+          where: { userId, endedAt: null },
+          include: includeTask,
+          orderBy: { startedAt: "desc" },
+        });
+        if (alreadyActive) {
+          throwActiveConflict(serializeSession(alreadyActive));
+        }
+      }
+      created = await db.workSession.create({
+        data: sessionData,
+        include: includeTask,
+      });
+    }
+  } catch (err) {
+    const pgCode = (err as { code?: string })?.code;
+    if (pgCode === "P2002") {
+      const active = await getActiveSession(userId).catch(() => null);
+      throwActiveConflict(active);
+    }
+    throw err;
+  }
 
   const serialized = serializeSession(created);
-  wsManager.broadcastToUser(userId, {
-    type: "session:started",
-    session: serialized,
-  });
+  if (isLiveSession) {
+    wsManager.broadcastToUser(userId, {
+      type: "session:started",
+      session: serialized,
+    });
+  }
 
   return serialized;
 }

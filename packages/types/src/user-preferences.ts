@@ -7,6 +7,7 @@ export interface UserPreferences {
   quietHoursEnd: string;
   timezone: string | null;
   suppressCheckInsDuringFocus: boolean;
+  revision?: number;
   createdAt: string;
   updatedAt: string;
 }

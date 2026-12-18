@@ -5,9 +5,251 @@
 @source "../src";
 @source "../../../packages/ui/src";
 
-@theme {
+/* Scoped Phase 2 Tasks palette tokens (preserves Light/Dark/System without altering other routes) */
+:root, [data-theme="dark"], .dark {
+  --tasks-canvas: #1C1D21;
+  --tasks-sidebar: #212228;
+  --tasks-card: #28292F;
+  --tasks-card-hover: #2E2B42;
+  --tasks-text-primary: #F1F0ED;
+  --tasks-text-secondary: #B0B1BB;
+  --tasks-divider: #34353B;
+  --tasks-card-edge: #393A42;
+  --tasks-checkbox: #93959E;
+  --tasks-accent: #C2B7FF;
+  --tasks-selected: #38344E;
+  --tasks-today-wash: #262537;
+  --tasks-button-bg: #BCB0FF;
+  --tasks-button-text: #201A39;
+  --tasks-late: #FFA382;
+  --tasks-done: #78D1B0;
+  --today-goal-violet-ink: #C2B7FF;
+  --today-goal-violet-bg: #35304D;
+  --today-goal-blue-ink: #89C4FD;
+  --today-goal-blue-bg: #23364A;
+  --today-goal-teal-ink: #87DABD;
+  --today-goal-teal-bg: #203C36;
+  --today-goal-other-ink: #B0B1BB;
+  --today-goal-other-bg: #28292F;
+  --tasks-card-shadow: 0 2px 4px rgb(0 0 0 / 0.10);
+  --tasks-card-hover-shadow: 0 4px 14px rgb(138 118 255 / 0.16), 0 0 0 1px rgb(194 183 255 / 0.38);
+
+  /* Timeline v2 Semantic Family Tokens (Dark) */
+  --timeline-cat-development: #B6A2F7;
+  --timeline-cat-development-bg: rgb(182 162 247 / 0.15);
+  --timeline-cat-reading: #79B9EF;
+  --timeline-cat-reading-bg: rgb(121 185 239 / 0.15);
+  --timeline-cat-writing: #6DCBB4;
+  --timeline-cat-writing-bg: rgb(109 203 180 / 0.15);
+  --timeline-cat-communication: #F0B27C;
+  --timeline-cat-communication-bg: rgb(240 178 124 / 0.15);
+  --timeline-cat-administration: #E5C96B;
+  --timeline-cat-administration-bg: rgb(229 201 107 / 0.15);
+  --timeline-cat-media: #DD92BA;
+  --timeline-cat-media-bg: rgb(221 146 186 / 0.15);
+  --timeline-cat-gaming: #EB8F86;
+  --timeline-cat-gaming-bg: rgb(235 143 134 / 0.15);
+  --timeline-cat-system: #8E97A8;
+  --timeline-cat-system-bg: rgb(142 151 168 / 0.15);
+  --timeline-cat-away: #6A6D77;
+  --timeline-cat-away-bg: rgb(106 109 119 / 0.18);
+  --timeline-cat-unknown: #A5A7B3;
+  --timeline-cat-unknown-bg: rgb(165 167 179 / 0.10);
+  --timeline-nodata-stripe: rgb(176 177 187 / 0.13);
+  --timeline-nodata-bg: rgb(28 29 33 / 0.65);
+
+  /* Timeline Sub-category Tonal Palette (Dark) */
+  --timeline-sub-debugging: #9583F4;
+  --timeline-sub-debugging-bg: rgb(149 131 244 / 0.16);
+  --timeline-sub-review: #CCBFFF;
+  --timeline-sub-review-bg: rgb(204 191 255 / 0.16);
+  --timeline-sub-research: #65C4EA;
+  --timeline-sub-research-bg: rgb(101 196 234 / 0.16);
+  --timeline-sub-tutorial: #5BD0D4;
+  --timeline-sub-tutorial-bg: rgb(91 208 212 / 0.16);
+  --timeline-sub-files: #E5C96B;
+  --timeline-sub-files-bg: rgb(229 201 107 / 0.16);
+  --timeline-sub-downloads: #C6CC68;
+  --timeline-sub-downloads-bg: rgb(198 204 104 / 0.16);
+  --timeline-sub-admin-console: #DFAA63;
+  --timeline-sub-admin-console-bg: rgb(223 170 99 / 0.16);
+  --timeline-sub-music: #D685CB;
+  --timeline-sub-music-bg: rgb(214 133 203 / 0.16);
+  --timeline-sub-vlc: #E89D7E;
+  --timeline-sub-vlc-bg: rgb(232 157 126 / 0.16);
+}
+
+[data-theme="light"], .light {
+  --tasks-canvas: #F7F7F5;
+  --tasks-sidebar: #EFEFEC;
+  --tasks-card: #FFFFFF;
+  --tasks-card-hover: #F4F1FD;
+  --tasks-text-primary: #272723;
+  --tasks-text-secondary: #62645F;
+  --tasks-divider: #DEDFDA;
+  --tasks-card-edge: #E3E4DF;
+  --tasks-checkbox: #80837B;
+  --tasks-accent: #5D4CC6;
+  --tasks-selected: #EAE7FB;
+  --tasks-today-wash: #EEEDF7;
+  --tasks-button-bg: #5F50C7;
+  --tasks-button-text: #FFFFFF;
+  --tasks-late: #B14B27;
+  --tasks-done: #228065;
+  --today-goal-violet-ink: #5741AC;
+  --today-goal-violet-bg: #ECE7FF;
+  --today-goal-blue-ink: #1D61A0;
+  --today-goal-blue-bg: #DFEEFE;
+  --today-goal-teal-ink: #196C55;
+  --today-goal-teal-bg: #DDF2EA;
+  --today-goal-other-ink: #62645F;
+  --today-goal-other-bg: #EFEFEC;
+  --tasks-card-shadow: 0 1px 2px rgb(30 26 20 / 0.05);
+  --tasks-card-hover-shadow: 0 4px 12px rgb(93 76 198 / 0.12), 0 0 0 1px rgb(93 76 198 / 0.28);
+
+  /* Timeline v2 Semantic Family Tokens (Light) */
+  --timeline-cat-development: #7050C3;
+  --timeline-cat-development-bg: rgb(112 80 195 / 0.12);
+  --timeline-cat-reading: #337FC0;
+  --timeline-cat-reading-bg: rgb(51 127 192 / 0.12);
+  --timeline-cat-writing: #238474;
+  --timeline-cat-writing-bg: rgb(35 132 116 / 0.12);
+  --timeline-cat-communication: #B7612E;
+  --timeline-cat-communication-bg: rgb(183 97 46 / 0.12);
+  --timeline-cat-administration: #967318;
+  --timeline-cat-administration-bg: rgb(150 115 24 / 0.12);
+  --timeline-cat-media: #A64F84;
+  --timeline-cat-media-bg: rgb(166 79 132 / 0.12);
+  --timeline-cat-gaming: #B84C46;
+  --timeline-cat-gaming-bg: rgb(184 76 70 / 0.12);
+  --timeline-cat-system: #556173;
+  --timeline-cat-system-bg: rgb(85 97 115 / 0.12);
+  --timeline-cat-away: #9FA29B;
+  --timeline-cat-away-bg: rgb(159 162 155 / 0.18);
+  --timeline-cat-unknown: #6B6D67;
+  --timeline-cat-unknown-bg: rgb(107 109 103 / 0.09);
+  --timeline-nodata-stripe: rgb(98 100 95 / 0.13);
+  --timeline-nodata-bg: rgb(239 239 236 / 0.80);
+
+  /* Timeline Sub-category Tonal Palette (Light) */
+  --timeline-sub-debugging: #553FB3;
+  --timeline-sub-debugging-bg: rgb(85 63 179 / 0.12);
+  --timeline-sub-review: #8B6FD8;
+  --timeline-sub-review-bg: rgb(139 111 216 / 0.12);
+  --timeline-sub-research: #267EA6;
+  --timeline-sub-research-bg: rgb(38 126 166 / 0.12);
+  --timeline-sub-tutorial: #1D8A94;
+  --timeline-sub-tutorial-bg: rgb(29 138 148 / 0.12);
+  --timeline-sub-files: #967318;
+  --timeline-sub-files-bg: rgb(150 115 24 / 0.12);
+  --timeline-sub-downloads: #777E1B;
+  --timeline-sub-downloads-bg: rgb(119 126 27 / 0.12);
+  --timeline-sub-admin-console: #9F6218;
+  --timeline-sub-admin-console-bg: rgb(159 98 24 / 0.12);
+  --timeline-sub-music: #9C3F90;
+  --timeline-sub-music-bg: rgb(156 63 144 / 0.12);
+  --timeline-sub-vlc: #B85636;
+  --timeline-sub-vlc-bg: rgb(184 86 54 / 0.12);
+}
+
+@media (prefers-color-scheme: light) {
+  [data-theme="system"] {
+    --tasks-canvas: #F7F7F5;
+    --tasks-sidebar: #EFEFEC;
+    --tasks-card: #FFFFFF;
+    --tasks-card-hover: #F4F1FD;
+    --tasks-text-primary: #272723;
+    --tasks-text-secondary: #62645F;
+    --tasks-divider: #DEDFDA;
+    --tasks-card-edge: #E3E4DF;
+    --tasks-checkbox: #80837B;
+    --tasks-accent: #5D4CC6;
+    --tasks-selected: #EAE7FB;
+    --tasks-today-wash: #EEEDF7;
+    --tasks-button-bg: #5F50C7;
+    --tasks-button-text: #FFFFFF;
+    --tasks-late: #B14B27;
+    --tasks-done: #228065;
+    --today-goal-violet-ink: #5741AC;
+    --today-goal-violet-bg: #ECE7FF;
+    --today-goal-blue-ink: #1D61A0;
+    --today-goal-blue-bg: #DFEEFE;
+    --today-goal-teal-ink: #196C55;
+    --today-goal-teal-bg: #DDF2EA;
+    --today-goal-other-ink: #62645F;
+    --today-goal-other-bg: #EFEFEC;
+    --tasks-card-shadow: 0 1px 2px rgb(30 26 20 / 0.05);
+    --tasks-card-hover-shadow: 0 4px 12px rgb(93 76 198 / 0.12), 0 0 0 1px rgb(93 76 198 / 0.28);
+    --timeline-cat-development: #7050C3;
+    --timeline-cat-development-bg: rgb(112 80 195 / 0.12);
+    --timeline-cat-reading: #337FC0;
+    --timeline-cat-reading-bg: rgb(51 127 192 / 0.12);
+    --timeline-cat-writing: #238474;
+    --timeline-cat-writing-bg: rgb(35 132 116 / 0.12);
+    --timeline-cat-communication: #B7612E;
+    --timeline-cat-communication-bg: rgb(183 97 46 / 0.12);
+    --timeline-cat-administration: #967318;
+    --timeline-cat-administration-bg: rgb(150 115 24 / 0.12);
+    --timeline-cat-media: #A64F84;
+    --timeline-cat-media-bg: rgb(166 79 132 / 0.12);
+    --timeline-cat-gaming: #B84C46;
+    --timeline-cat-gaming-bg: rgb(184 76 70 / 0.12);
+    --timeline-cat-system: #556173;
+    --timeline-cat-system-bg: rgb(85 97 115 / 0.12);
+    --timeline-cat-away: #9FA29B;
+    --timeline-cat-away-bg: rgb(159 162 155 / 0.18);
+    --timeline-cat-unknown: #6B6D67;
+    --timeline-cat-unknown-bg: rgb(107 109 103 / 0.09);
+    --timeline-nodata-stripe: rgb(98 100 95 / 0.13);
+    --timeline-nodata-bg: rgb(239 239 236 / 0.80);
+    --timeline-sub-debugging: #553FB3;
+    --timeline-sub-debugging-bg: rgb(85 63 179 / 0.12);
+    --timeline-sub-review: #8B6FD8;
+    --timeline-sub-review-bg: rgb(139 111 216 / 0.12);
+    --timeline-sub-research: #267EA6;
+    --timeline-sub-research-bg: rgb(38 126 166 / 0.12);
+    --timeline-sub-tutorial: #1D8A94;
+    --timeline-sub-tutorial-bg: rgb(29 138 148 / 0.12);
+    --timeline-sub-files: #967318;
+    --timeline-sub-files-bg: rgb(150 115 24 / 0.12);
+    --timeline-sub-downloads: #777E1B;
+    --timeline-sub-downloads-bg: rgb(119 126 27 / 0.12);
+    --timeline-sub-admin-console: #9F6218;
+    --timeline-sub-admin-console-bg: rgb(159 98 24 / 0.12);
+    --timeline-sub-music: #9C3F90;
+    --timeline-sub-music-bg: rgb(156 63 144 / 0.12);
+    --timeline-sub-vlc: #B85636;
+    --timeline-sub-vlc-bg: rgb(184 86 54 / 0.12);
+  }
+}
+
+@theme inline {
   --font-sans: var(--font-geist-sans), Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: var(--font-geist-mono), "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+  --color-tasks-canvas: var(--tasks-canvas);
+  --color-tasks-sidebar: var(--tasks-sidebar);
+  --color-tasks-card: var(--tasks-card);
+  --color-tasks-card-hover: var(--tasks-card-hover);
+  --color-tasks-text: var(--tasks-text-primary);
+  --color-tasks-muted: var(--tasks-text-secondary);
+  --color-tasks-divider: var(--tasks-divider);
+  --color-tasks-edge: var(--tasks-card-edge);
+  --color-tasks-checkbox: var(--tasks-checkbox);
+  --color-tasks-accent: var(--tasks-accent);
+  --color-tasks-selected: var(--tasks-selected);
+  --color-tasks-today: var(--tasks-today-wash);
+  --color-tasks-btn: var(--tasks-button-bg);
+  --color-tasks-btn-text: var(--tasks-button-text);
+  --color-tasks-late: var(--tasks-late);
+  --color-tasks-done: var(--tasks-done);
+  --color-today-goal-violet-ink: var(--today-goal-violet-ink);
+  --color-today-goal-violet-bg: var(--today-goal-violet-bg);
+  --color-today-goal-blue-ink: var(--today-goal-blue-ink);
+  --color-today-goal-blue-bg: var(--today-goal-blue-bg);
+  --color-today-goal-teal-ink: var(--today-goal-teal-ink);
+  --color-today-goal-teal-bg: var(--today-goal-teal-bg);
+  --color-today-goal-other-ink: var(--today-goal-other-ink);
+  --color-today-goal-other-bg: var(--today-goal-other-bg);
 }
 
 html, body { max-width: 100vw; overflow-x: hidden; }
@@ -23,5 +265,16 @@ button, [role="button"], select {
 }
 button:disabled, [role="button"][aria-disabled="true"] {
   cursor: not-allowed;
+}
+
+.timeline-hatch-nodata {
+  background-color: var(--timeline-nodata-bg);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--timeline-nodata-stripe) 0px,
+    var(--timeline-nodata-stripe) 3px,
+    transparent 3px,
+    transparent 8px
+  );
 }
 

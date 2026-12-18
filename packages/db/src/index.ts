@@ -20,7 +20,10 @@ export function getDb() {
 }
 
 export async function disconnectDb() {
-  if (client) await client.$disconnect();
+  if (client) {
+    await client.$disconnect();
+    client = undefined;
+  }
 }
 
 export type Database = PrismaClient;

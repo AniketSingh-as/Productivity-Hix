@@ -1,30 +1,62 @@
 "use client";
 
-import { CheckCircle2, Circle, Clock, Play, Square, ChevronRight, Edit3, Target, Calendar, RotateCcw } from "lucide-react";
-import { format } from "date-fns";
-import type { Task } from "@repo/types";
-import { resolveProductiveDay } from "@repo/types";
+import { useRef, useState } from "react";
+import {
+  Calendar,
+  Check,
+  Clock,
+  Flag,
+  MoreHorizontal,
+  Pencil,
+  Play,
+  RotateCcw,
+  Square,
+  Trash2,
+} from "lucide-react";
+import {
+  resolveProductiveDay,
+  resolveTomorrowProductiveDay,
+  type Task,
+} from "@repo/types";
 import { dueDateKey } from "../lib/task-scopes";
-import { useUpdateTaskMutation } from "../api/mutations";
+import { shortDayLabel } from "../lib/board";
+import { useDeleteTaskMutation, useUpdateTaskMutation } from "../api/mutations";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  useStartTaskSessionMutation,
   useEndTaskSessionMutation,
+  useStartTaskSessionMutation,
 } from "@features/sessions/api/mutations";
-import { useSessionsList, sessionQueries } from "@features/sessions/api/queries";
+import { sessionQueries, useSessionsList } from "@features/sessions/api/queries";
 import { useTodayPlan } from "@features/today/api/queries";
-import { PriorityBadge } from "@shared/components/primitives/data-badge";
+import { FloatingMenu } from "./floating-menu";
+import { PlannedFocusPicker } from "./planned-focus-picker";
 
 interface TaskItemProps {
   task: Task;
   onSelect: (task: Task) => void;
-  isPrioritySection?: boolean;
+  selected?: boolean;
   onRescheduleToday?: (task: Task) => void;
 }
 
-export function TaskItem({ task, onSelect, isPrioritySection, onRescheduleToday }: TaskItemProps) {
+function formatDuration(mins: number): string {
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}h`;
+  return `${h}h ${m}m`;
+}
+
+export function TaskItem({
+  task,
+  onSelect,
+  selected = false,
+  onRescheduleToday,
+}: TaskItemProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuBtnRef = useRef<HTMLButtonElement>(null);
   const queryClient = useQueryClient();
   const updateTaskMutation = useUpdateTaskMutation();
+  const deleteTaskMutation = useDeleteTaskMutation();
   const startSessionMutation = useStartTaskSessionMutation();
   const endSessionMutation = useEndTaskSessionMutation();
   const { data: sessions = [] } = useSessionsList();
@@ -36,7 +68,6 @@ export function TaskItem({ task, onSelect, isPrioritySection, onRescheduleToday 
   const linkedGoal = plan?.goals?.find((g) => g.id === task.goalId);
   const goalTitle = task.goalTitle || linkedGoal?.title;
 
-  // Find the active session for this task if one exists
   const activeSession = sessions.find((s) => s.taskId === task.id && !s.endedAt);
 
   const handleToggleDone = (e: React.MouseEvent) => {
@@ -53,10 +84,6 @@ export function TaskItem({ task, onSelect, isPrioritySection, onRescheduleToday 
     if (hasActiveSession && activeSession) {
       endSessionMutation.mutate(activeSession.id);
     } else if (hasActiveSession) {
-      // The task reports an active session that is not in this list's cache
-      // (started elsewhere / filter-scoped). Never start a second session:
-      // refresh session state and open the drawer, whose detail query holds
-      // the authoritative per-task session.
       queryClient.invalidateQueries({ queryKey: sessionQueries.all() });
       onSelect(task);
     } else {
@@ -64,244 +91,306 @@ export function TaskItem({ task, onSelect, isPrioritySection, onRescheduleToday 
     }
   };
 
-  // Format actual duration from seconds
   const actualMinutes = Math.round((task.actualDurationSeconds || 0) / 60);
-  // null estimate shows its own state ("Unestimated") — a silent 0m/30m
-  // would fabricate an estimate the user never gave.
   const plannedMinutes = task.plannedDurationMinutes ?? null;
+  const timeLabel =
+    actualMinutes > 0 && plannedMinutes !== null
+      ? `${formatDuration(actualMinutes)} / ${formatDuration(plannedMinutes)}`
+      : plannedMinutes !== null
+      ? formatDuration(plannedMinutes)
+      : actualMinutes > 0
+      ? formatDuration(actualMinutes)
+      : null;
 
-  const formatDuration = (mins: number) => {
-    const h = Math.floor(mins / 60);
-    const m = mins % 60;
-    if (h === 0) return `${m}m`;
-    if (m === 0) return `${h}h`;
-    return `${h}h ${m}m`;
-  };
-
-  // Productive-day aware badges: due dates resolve through the same
-  // productive-day boundary as `productiveDate` so 00:30 deadlines with a
-  // 04:00 boundary still belong to the previous productive day.
   const todayStr = resolveProductiveDay(new Date());
+  const tomorrowStr = resolveTomorrowProductiveDay(new Date());
   const dueKey = dueDateKey(task.dueAt);
   const isScheduledToday = task.productiveDate === todayStr;
-  // Rollover = already pulled into today despite an older deadline (Today
-  // scope wins). Past-due + future-scheduled is NOT rollover — it is Overdue
-  // and needs an explicit reschedule (canonical isOverdueTask semantics).
-  const isRollover =
-    !isDone && Boolean(isScheduledToday && dueKey && dueKey < todayStr);
+  const isRollover = !isDone && Boolean(isScheduledToday && dueKey && dueKey < todayStr);
+  const isOverdueDeadline = !isDone && !isRollover && Boolean(dueKey && dueKey < todayStr && !isScheduledToday);
+  const isMissedPlan =
+    !isDone && !isRollover && !dueKey && Boolean(task.productiveDate && task.productiveDate < todayStr);
 
-  const isOverdue =
-    !isDone &&
-    !isRollover &&
-    (dueKey
-      ? dueKey < todayStr && !isScheduledToday
-      : Boolean(task.productiveDate && task.productiveDate < todayStr));
-
-  const displayDate = task.dueAt
-    ? format(new Date(task.dueAt), "MMM d")
-    : task.productiveDate
-    ? format(new Date(`${task.productiveDate}T12:00:00`), "MMM d")
+  const contextualDateLabel = dueKey
+    ? `Due ${
+        shortDayLabel(dueKey, todayStr).match(/Yesterday|Today|Tomorrow/)
+          ? shortDayLabel(dueKey, todayStr).toLowerCase()
+          : new Date(`${dueKey}T12:00:00Z`).toLocaleDateString("en-US", {
+              month: "short",
+              day: "numeric",
+            })
+      }`
+    : task.productiveDate && task.productiveDate !== todayStr
+    ? isMissedPlan
+      ? `Planned ${
+          shortDayLabel(task.productiveDate, todayStr) === "Yesterday"
+            ? "yesterday"
+            : new Date(`${task.productiveDate}T12:00:00Z`).toLocaleDateString("en-US", {
+                month: "short",
+                day: "numeric",
+              })
+        }`
+      : shortDayLabel(task.productiveDate, todayStr)
     : null;
 
   return (
     <div
-      onClick={() => onSelect(task)}
-      className={`group relative flex items-center justify-between px-4 sm:px-5 py-3 transition-colors cursor-pointer ${
-        hasActiveSession
-          ? "bg-bg-secondary hover:bg-bg-secondary"
-          : isDone
-          ? "opacity-60 hover:opacity-90 hover:bg-bg-secondary/30"
-          : "hover:bg-bg-secondary/40"
+      className={`group relative flex min-h-11 min-w-0 items-center gap-3 px-3.5 py-2.5 transition-colors duration-150 ${
+        selected
+          ? "bg-tasks-selected border-l-2 border-l-tasks-accent"
+          : hasActiveSession
+          ? "bg-tasks-today border-l-2 border-l-tasks-accent"
+          : isOverdueDeadline || isMissedPlan
+          ? "border-l-2 border-l-tasks-late hover:bg-tasks-card-hover focus-within:bg-tasks-card-hover"
+          : "border-l-2 border-l-transparent hover:bg-tasks-card-hover hover:border-l-tasks-accent focus-within:bg-tasks-card-hover"
       }`}
     >
-      {/* Primary: Checkbox + Title + Linked Goal */}
-      <div className="flex items-center gap-3 min-w-0 flex-1">
-        {/* Completion Checkbox */}
+      {/* Explicit rounded-square checkbox */}
+      <button
+        type="button"
+        onClick={handleToggleDone}
+        disabled={updateTaskMutation.isPending}
+        aria-label={isDone ? `Mark incomplete: ${task.title}` : `Mark complete: ${task.title}`}
+        className={`w-4 h-4 rounded-[5px] flex items-center justify-center shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tasks-accent ${
+          isDone
+            ? "bg-tasks-done border border-tasks-done text-white"
+            : "border-[1.5px] border-tasks-checkbox hover:border-tasks-accent"
+        }`}
+      >
+        {isDone && <Check size={11} strokeWidth={2.75} aria-hidden="true" />}
+      </button>
+
+      {/* Primary Title & Compact Metadata */}
+      <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3">
         <button
           type="button"
-          onClick={handleToggleDone}
-          disabled={updateTaskMutation.isPending}
-          className={`shrink-0 transition-transform active:scale-95 cursor-pointer ${
-            isDone
-              ? "text-text-primary hover:text-text-primary"
-              : "text-text-muted hover:text-text-primary"
-          }`}
-          title={isDone ? "Mark incomplete" : "Mark completed"}
+          onClick={() => onSelect(task)}
+          className="min-w-0 flex-1 text-left rounded cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tasks-accent"
         >
-          {isDone ? (
-            <CheckCircle2 size={18} className="fill-text-primary/20" />
-          ) : (
-            <Circle size={18} />
-          )}
+          <span
+            className={`text-[14.5px] leading-[21px] font-medium line-clamp-2 sm:truncate block ${
+              isDone ? "text-tasks-muted line-through" : "text-tasks-text"
+            }`}
+          >
+            {task.title}
+          </span>
         </button>
 
-        {/* Title and notes summary */}
-        <div className="flex flex-col min-w-0">
-          <div className="flex items-center gap-2 flex-wrap min-w-0">
+        <div className={`flex items-center gap-3 flex-wrap shrink-0 text-[13px] leading-[18px] tabular-nums ${isDone ? "opacity-70" : ""}`}>
+          {goalTitle && (
+            <span className="hidden lg:inline-flex items-center gap-1.5 max-w-[160px] text-tasks-muted">
+              <span className="w-[2px] h-3.5 rounded-full bg-tasks-accent shrink-0" aria-hidden="true" />
+              <span className="truncate">{goalTitle}</span>
+            </span>
+          )}
+
+          {(contextualDateLabel || isRollover) && (
             <span
-              className={`text-sm font-medium break-words line-clamp-2 ${
-                isDone
-                  ? "text-text-muted line-through opacity-75"
-                  : "text-text-primary hover:text-text-secondary"
+              className={`inline-flex items-center gap-1 ${
+                isOverdueDeadline || isRollover || isMissedPlan
+                  ? "text-tasks-late"
+                  : "text-tasks-muted"
               }`}
             >
-              {task.title}
+              {isRollover ? <RotateCcw size={13} /> : <Calendar size={14} />}
+              <span>{isRollover ? "Rolled over" : contextualDateLabel}</span>
             </span>
-            {goalTitle && (
-              <span
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-text-secondary bg-bg-secondary border border-border-subtle px-1.5 py-0.5 rounded shrink-0 max-w-[160px] truncate"
-                title={`Linked to goal: ${goalTitle}`}
-              >
-                <Target size={10} className="shrink-0 text-text-muted" />
-                <span className="truncate">{goalTitle}</span>
+          )}
+
+          {!isDone ? (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={
+                timeLabel
+                  ? "shrink-0"
+                  : "shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity"
+              }
+            >
+              <PlannedFocusPicker
+                variant="tasks"
+                value={plannedMinutes}
+                onChange={(mins) =>
+                  updateTaskMutation.mutate({
+                    id: task.id,
+                    input: { plannedDurationMinutes: mins },
+                  })
+                }
+              />
+            </div>
+          ) : (
+            timeLabel && (
+              <span className="inline-flex items-center gap-1 text-tasks-muted whitespace-nowrap">
+                <Clock size={14} aria-hidden="true" />
+                <span>{timeLabel}</span>
               </span>
-            )}
-          </div>
-          {task.description && (
-            <span className="text-xs text-text-muted break-words line-clamp-2 mt-0.5 font-normal">
-              {task.description}
-            </span>
+            )
+          )}
+
+          {task.priority && task.priority !== "none" && !isDone && (
+            <Flag
+              size={14}
+              aria-label={`Priority: ${task.priority}`}
+              className={
+                task.priority === "high"
+                  ? "text-tasks-late"
+                  : task.priority === "medium"
+                  ? "text-tasks-accent"
+                  : "text-tasks-muted"
+              }
+            />
           )}
         </div>
       </div>
 
-      {/* Secondary Metadata: Due Date, Priority, Planned, Actual, Sessions */}
-      <div className="hidden md:flex items-center gap-3.5 text-xs shrink-0 mr-3">
-        {/* Scheduled / Due Date */}
-        {displayDate && (
-          <span
-            className={`inline-flex items-center gap-1 text-xs font-mono ${
-              isOverdue && !isDone
-                ? "text-rose-600 dark:text-rose-400 font-medium"
-                : isRollover
-                ? "text-amber-600 dark:text-amber-400 font-medium"
-                : "text-text-muted"
-            }`}
-            title={
-              isRollover
-                ? `Rolled over to today • Originally due ${format(new Date(task.dueAt!), "PPP")}`
-                : task.dueAt
-                ? `Due: ${format(new Date(task.dueAt), "PPP")}`
-                : `Scheduled: ${displayDate}`
-            }
-          >
-            {isRollover ? (
-              <RotateCcw size={11} className="shrink-0" />
-            ) : (
-              <Calendar size={11} className="shrink-0" />
-            )}
-            <span>{isRollover ? "Rolled over" : displayDate}</span>
-          </span>
-        )}
-
-        {/* Priority Badge */}
-        {task.priority && task.priority !== "none" && (
-          <div className={isDone ? "opacity-60" : ""}>
-            <PriorityBadge priority={task.priority} />
-          </div>
-        )}
-
-        {/* Planned */}
-        {plannedMinutes !== null ? (
-          <span className="text-text-muted font-mono w-10 text-right text-xs">
-            {formatDuration(plannedMinutes)}
-          </span>
-        ) : (
-          <span className="text-text-muted w-14 text-right text-[10px] italic" title="No estimate given yet">
-            Unestimated
-          </span>
-        )}
-
-        {/* Actual */}
-        {actualMinutes > 0 && (
-          <span className={`font-mono w-10 text-right text-xs ${isDone ? "text-text-muted" : "text-text-primary font-medium"}`}>
-            {formatDuration(actualMinutes)}
-          </span>
-        )}
-
-        {/* Sessions */}
-        {(task.sessionsCount || 0) > 0 && (
-          <span className="text-text-muted font-mono text-[11px]">
-            {task.sessionsCount} sess
-          </span>
-        )}
-      </div>
-
-      {/* Right Actions: Visible on hover or active */}
-      <div className={`flex items-center gap-1.5 shrink-0 transition-opacity ${hasActiveSession ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}>
-        {/* Active Session Indicator */}
-        {hasActiveSession && (
-          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-bold tracking-wide uppercase bg-bg-secondary text-text-primary border border-border-strong animate-pulse mr-1.5">
-            <span className="h-1.5 w-1.5 rounded-full bg-text-primary" />
-            Active
-          </span>
-        )}
-
-        {/* Start / End Session CTA */}
+      {/* Focus CTA + Accessible Overflow Menu */}
+      <div className="flex items-center gap-1 shrink-0">
         {!isDone && (
-          <div className="flex items-center">
-            {hasActiveSession && activeSession ? (
-              <button
-                type="button"
-                onClick={handleSessionAction}
-                disabled={endSessionMutation.isPending}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-500/15 border border-rose-500/25 text-rose-600 dark:text-rose-400 hover:bg-rose-500/25 text-xs font-medium transition-colors cursor-pointer"
-                title="End active focus session"
-              >
-                <Square size={11} />
-                <span>End</span>
-              </button>
-            ) : !hasActiveSession ? (
-              <button
-                type="button"
-                onClick={handleSessionAction}
-                disabled={startSessionMutation.isPending}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-bg-secondary border border-border-subtle text-text-primary hover:border-border-hover text-xs font-medium transition-all cursor-pointer"
-                title="Start focus session"
-              >
-                <Play size={10} className="fill-current" />
-                <span>Focus</span>
-              </button>
-            ) : null}
-          </div>
-        )}
-
-        {/* Move to Today CTA */}
-        {onRescheduleToday && !isDone && !isScheduledToday && (
           <button
             type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onRescheduleToday(task);
-            }}
-            className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors cursor-pointer ${
-              isOverdue
-                ? "bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20"
-                : "bg-bg-secondary border border-border-subtle text-text-primary hover:border-amber-500/40 hover:text-amber-500"
+            onClick={handleSessionAction}
+            disabled={startSessionMutation.isPending || endSessionMutation.isPending}
+            aria-label={
+              hasActiveSession
+                ? `End active session on ${task.title}`
+                : actualMinutes > 0
+                ? `Resume focus on ${task.title}`
+                : `Start focus on ${task.title}`
+            }
+            className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-md text-[12px] font-medium border transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tasks-accent ${
+              hasActiveSession
+                ? "border-tasks-late/50 bg-tasks-late/10 text-tasks-late"
+                : "border-tasks-edge bg-tasks-card text-tasks-text hover:border-tasks-accent sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 focus-visible:opacity-100"
             }`}
-            title={isOverdue ? "Reschedule to Today" : "Schedule to Today"}
           >
-            <Calendar size={11} />
-            <span className="hidden sm:inline">To Today</span>
+            {hasActiveSession ? (
+              <>
+                <Square size={11} className="fill-current" />
+                <span>End</span>
+              </>
+            ) : (
+              <>
+                <Play size={11} className="fill-current" />
+                <span>{actualMinutes > 0 ? "Resume" : "Focus"}</span>
+              </>
+            )}
           </button>
         )}
 
-        {/* Edit Button */}
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onSelect(task);
-          }}
-          className="p-1.5 hover:bg-bg-secondary text-text-muted hover:text-text-primary rounded-md transition-colors cursor-pointer"
-          title="Edit task intention and goal"
-        >
-          <Edit3 size={13} />
-        </button>
+        <div className="relative">
+          <button
+            ref={menuBtnRef}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setMenuOpen((v) => !v);
+            }}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            aria-label={`Actions for ${task.title}`}
+            className="h-8 w-8 inline-flex items-center justify-center rounded-md text-tasks-muted hover:text-tasks-text hover:bg-tasks-selected/50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tasks-accent"
+          >
+            <MoreHorizontal size={16} />
+          </button>
 
-        {/* Chevron */}
-        <div className="p-1 text-text-muted group-hover:text-text-secondary transition-colors">
-          <ChevronRight size={14} />
+          <FloatingMenu
+            open={menuOpen}
+            anchorRef={menuBtnRef}
+            onClose={() => setMenuOpen(false)}
+            align="right"
+            estimatedHeight={190}
+          >
+            <div
+              role="menu"
+              className="w-44 rounded-[10px] border border-tasks-edge bg-tasks-card shadow-lg py-1 text-[12px]"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMenuOpen(false);
+                  onSelect(task);
+                }}
+                className="w-full flex items-center gap-2 text-left px-3 py-1.5 text-tasks-text hover:bg-tasks-card-hover cursor-pointer"
+              >
+                <Pencil size={13} aria-hidden="true" />
+                <span>Edit task</span>
+              </button>
+
+              {!isDone && !isScheduledToday && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setMenuOpen(false);
+                    if (onRescheduleToday) {
+                      onRescheduleToday(task);
+                    } else {
+                      updateTaskMutation.mutate({
+                        id: task.id,
+                        input: { productiveDate: todayStr },
+                      });
+                    }
+                  }}
+                  className="w-full text-left px-3 py-1.5 text-tasks-text hover:bg-tasks-card-hover cursor-pointer"
+                >
+                  Move to Today
+                </button>
+              )}
+
+              {!isDone && task.productiveDate !== tomorrowStr && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setMenuOpen(false);
+                    updateTaskMutation.mutate({
+                      id: task.id,
+                      input: { productiveDate: tomorrowStr },
+                    });
+                  }}
+                  className="w-full text-left px-3 py-1.5 text-tasks-text hover:bg-tasks-card-hover cursor-pointer"
+                >
+                  Move to Tomorrow
+                </button>
+              )}
+
+              {!isDone && task.productiveDate != null && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setMenuOpen(false);
+                    updateTaskMutation.mutate({
+                      id: task.id,
+                      input: { productiveDate: null },
+                    });
+                  }}
+                  className="w-full text-left px-3 py-1.5 text-tasks-muted hover:text-tasks-text hover:bg-tasks-card-hover cursor-pointer"
+                >
+                  Clear work date
+                </button>
+              )}
+
+              <div className="my-1 border-t border-tasks-divider" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMenuOpen(false);
+                  deleteTaskMutation.mutate(task.id);
+                }}
+                className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-tasks-late hover:bg-tasks-late/10 cursor-pointer"
+              >
+                <Trash2 size={13} aria-hidden="true" />
+                <span>Delete task</span>
+              </button>
+            </div>
+          </FloatingMenu>
         </div>
       </div>
     </div>

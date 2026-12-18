@@ -12,7 +12,6 @@ import {
   Trash2,
 } from "lucide-react";
 import type { Task } from "@repo/types";
-import { PriorityBadge } from "@shared/components/primitives";
 import { PlannedFocusPicker } from "@features/tasks/components/planned-focus-picker";
 import type { FocusTarget } from "../lib/focus-target";
 
@@ -43,9 +42,14 @@ export interface CurrentFocusCardProps {
 }
 
 function formatElapsed(seconds: number): string {
-  const m = Math.floor(seconds / 60);
-  const s = seconds % 60;
-  return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
+  const s = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  if (h > 0) {
+    return `${h}:${m.toString().padStart(2, "0")}:${sec.toString().padStart(2, "0")}`;
+  }
+  return `${m.toString().padStart(2, "0")}:${sec.toString().padStart(2, "0")}`;
 }
 
 export function CurrentFocusCard({
@@ -94,14 +98,28 @@ export function CurrentFocusCard({
     (t) => t.status !== "done" && t.status !== "cancelled"
   );
 
-  // 1. ACTIVE OR PAUSED SESSION STATE (High-contrast, dominant operational timer)
+  // 1. ACTIVE OR PAUSED SESSION STATE (four elements: status → hero timer →
+  // target benchmark → controls; telemetry is a quiet footnote, never a claim)
   if (isActive || isPaused) {
     const title = activeSessionTitle ?? "Deliberate Focus Session";
     const goalTitle = activeSessionGoalTitle ?? null;
     const targetMins = activeSessionTargetMinutes ?? null;
     const targetSeconds = targetMins ? targetMins * 60 : 0;
     const isOvertime = targetSeconds > 0 && elapsedSeconds > targetSeconds;
-    const overtimeMins = isOvertime ? Math.floor((elapsedSeconds - targetSeconds) / 60) : 0;
+
+    // Target line reads "36m of 50m · +4m over" — plain variance wording,
+    // never a judgment. An open-ended session states exactly that.
+    const targetCaption = (() => {
+      if (isPaused) {
+        return targetMins != null ? `Paused · target ${targetMins}m` : "Paused";
+      }
+      if (targetMins == null) return "Open-ended · no target";
+      const elapsedMins = Math.max(0, Math.floor(elapsedSeconds / 60));
+      const devMins = Math.round(Math.abs(elapsedSeconds - targetSeconds) / 60);
+      if (isOvertime) return `${elapsedMins}m of ${targetMins}m · +${devMins}m over`;
+      return `${elapsedMins}m of ${targetMins}m · ${devMins}m left`;
+    })();
+
     const progressPercent = targetSeconds > 0
       ? Math.min(100, Math.round((elapsedSeconds / targetSeconds) * 100))
       : 0;
@@ -114,120 +132,140 @@ export function CurrentFocusCard({
 
     return (
       <div
-        className={`rounded-xl border border-border-strong bg-bg-card p-6 sm:p-7 space-y-5 ${className}`}
+        className={`rounded-xl border border-[var(--border-strong)] bg-[var(--surface-2)] p-5 sm:p-6 space-y-5 shadow-xs relative transition-all duration-300 ${
+          isPaused
+            ? "ring-1 ring-amber-500/30"
+            : "ring-1 ring-[var(--color-truth-intention)]/40 shadow-[0_0_16px_rgba(59,130,246,0.12)]"
+        } ${className}`}
       >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <span className="relative flex h-3 w-3">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-text-primary opacity-75" />
-              <span className="relative inline-flex rounded-full h-3 w-3 bg-text-primary" />
-            </span>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-text-primary">
-                {isPaused ? "Focus Session Paused" : "Focus Session Active"}
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+          {/* Status → title → observed footnote */}
+          <div className="min-w-0 space-y-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span
+                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-semibold uppercase tracking-wide border ${
+                  isPaused
+                    ? "bg-amber-500/10 border-amber-500/30 text-amber-600 dark:text-amber-400"
+                    : "bg-[var(--surface-3)] border-[var(--border-subtle)] text-[var(--text-primary)]"
+                }`}
+              >
+                <span className="relative flex h-2 w-2">
+                  {!isPaused && (
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[var(--color-truth-intention)] opacity-75" />
+                  )}
+                  <span
+                    className={`relative inline-flex rounded-full h-2 w-2 ${
+                      isPaused ? "bg-amber-500" : "bg-[var(--color-truth-intention)]"
+                    }`}
+                  />
+                </span>
+                {isPaused ? "Focus paused" : "Focus session"}
               </span>
               {goalTitle && (
-                <>
-                  <span className="text-text-muted text-xs">·</span>
-                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-text-secondary bg-bg-secondary border border-border-subtle px-2 py-0.5 rounded">
-                    <Target size={11} className="text-text-muted" />
-                    <span>{goalTitle}</span>
-                  </span>
-                </>
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded bg-[var(--surface-3)] text-[var(--text-secondary)] border border-[var(--border-subtle)] max-w-[220px]">
+                  <Target size={10} className="shrink-0 text-[var(--text-tertiary)]" />
+                  <span className="truncate">{goalTitle}</span>
+                </span>
               )}
               {!activeSessionTaskId && (
-                <span className="text-[10px] font-mono uppercase tracking-wider text-text-muted bg-bg-secondary border border-border-subtle px-1.5 py-0.5 rounded">
+                <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-tertiary)] bg-[var(--surface-3)] border border-[var(--border-subtle)] px-1.5 py-0.5 rounded">
                   Independent
                 </span>
               )}
             </div>
+            <h2 className="text-xl sm:text-2xl font-semibold text-[var(--text-primary)] tracking-tight truncate">
+              {title}
+            </h2>
+            {observedContext && (
+              <p className="flex items-center gap-1.5 text-xs text-[var(--text-tertiary)] max-w-md">
+                <Radio size={11} className="text-[var(--color-truth-observation)] animate-pulse shrink-0" />
+                <span className="truncate">Observed: {observedContext}</span>
+              </p>
+            )}
           </div>
 
-          <div className="flex flex-col items-end sm:items-end gap-1">
-            <div className="flex items-baseline gap-2">
-              <span className="text-[11px] font-mono text-text-muted">Elapsed</span>
-              <span className="text-3xl sm:text-4xl font-semibold font-mono tabular-nums text-text-primary">
-                {formatElapsed(elapsedSeconds)}
-              </span>
+          {/* Hero timer */}
+          <div className="shrink-0 sm:text-right">
+            <span
+              className={`text-[11px] font-mono block mb-1 ${
+                isPaused
+                  ? "text-amber-500"
+                  : isOvertime
+                  ? "text-[var(--color-warning)]"
+                  : "text-[var(--text-tertiary)]"
+              }`}
+            >
+              {targetCaption}
+            </span>
+            <div
+              className={`text-3xl sm:text-4xl font-semibold font-mono tabular-nums tracking-tight ${
+                isPaused
+                  ? "text-amber-500"
+                  : isOvertime
+                  ? "text-[var(--color-warning)]"
+                  : "text-[var(--text-primary)]"
+              }`}
+            >
+              {formatElapsed(elapsedSeconds)}
             </div>
-            {targetMins && (
-              <div className="flex items-center gap-2 text-xs font-mono">
-                <span className="text-text-muted">Target: {targetMins}m</span>
-                {isOvertime && (
-                  <span
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-bg-secondary text-text-muted border border-border-subtle"
-                    title="Elapsed time beyond this session's target (plain variance, not a judgment)"
-                  >
-                    <span>+{overtimeMins}m over target</span>
-                  </span>
-                )}
-              </div>
-            )}
           </div>
         </div>
 
-        {/* Progress benchmark bar */}
+        {/* Target benchmark bar */}
         {targetSeconds > 0 && (
-          <div className="w-full bg-bg-secondary h-1.5 rounded-full overflow-hidden">
+          <div className="w-full bg-[var(--surface-3)] h-1.5 rounded-full overflow-hidden">
             <div
-              className="bg-text-primary h-full transition-all duration-500 ease-out"
+              className={`h-full rounded-full transition-all duration-500 ease-out ${
+                isPaused
+                  ? "bg-amber-500/70"
+                  : isOvertime
+                  ? "bg-[var(--color-warning)]"
+                  : "bg-[var(--color-truth-intention)]"
+              }`}
               style={{ width: `${progressPercent}%` }}
             />
           </div>
         )}
 
-        <div className="space-y-1">
-          <h2 className="text-xl sm:text-2xl font-semibold text-text-primary tracking-tight">
-            {title}
-          </h2>
-        </div>
-
-        {/* Realtime Observed Telemetry */}
-        {observedContext && (
-          <div className="flex items-center gap-2 text-xs text-text-secondary bg-bg-secondary/60 border border-border-subtle px-3.5 py-2 rounded-lg">
-            <Radio size={12} className="text-text-primary shrink-0 animate-pulse" />
-            <span className="truncate">
-              Live Observation: <strong className="text-text-primary font-medium">{observedContext}</strong>
-            </span>
-          </div>
-        )}
-
-        {/* Execution Actions */}
-        <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-border-subtle">
+        {/* Controls */}
+        <div className="flex items-center justify-between gap-3 pt-3 border-t border-[var(--border-subtle)] flex-wrap">
           {onDiscard && (
             <button
               type="button"
               onClick={onDiscard}
               disabled={isPending}
-              className="inline-flex items-center gap-1.5 text-xs text-text-muted hover:text-rose-500 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/30 px-3 py-2 rounded-md transition-colors cursor-pointer mr-auto"
+              className="inline-flex items-center gap-1.5 text-xs text-[var(--text-tertiary)] hover:text-red-400 hover:bg-red-500/10 border border-transparent hover:border-red-500/30 px-2.5 py-1.5 rounded-md transition-colors cursor-pointer"
               title="Discard this session (removes it permanently)"
             >
               <Trash2 size={12} />
               <span>Discard</span>
             </button>
           )}
-          {onPause && (
-            <button
-              type="button"
-              onClick={isPaused ? onResume : onPause}
-              disabled={isPending}
-              className="inline-flex items-center gap-1.5 text-xs text-text-secondary hover:text-text-primary bg-bg-secondary border border-border-subtle hover:border-border-hover px-3.5 py-2 rounded-md transition-colors cursor-pointer"
-            >
-              {isPaused ? <Play size={12} /> : <Pause size={12} />}
-              <span>{isPaused ? "Resume" : "Pause"}</span>
-            </button>
-          )}
-          {onComplete && (
-            <button
-              type="button"
-              onClick={onComplete}
-              disabled={isPending}
-              className="inline-flex items-center gap-1.5 text-xs font-medium bg-text-primary hover:opacity-90 text-bg-default px-4 py-2 rounded-md transition-colors cursor-pointer"
-            >
-              <CheckCircle2 size={13} />
-              <span>Complete Focus</span>
-            </button>
-          )}
+
+          <div className="flex items-center gap-2">
+            {onPause && (
+              <button
+                type="button"
+                onClick={isPaused ? onResume : onPause}
+                disabled={isPending}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary)] hover:text-white bg-[var(--surface-4)] border border-[var(--border-strong)] hover:border-[var(--text-muted)] px-3.5 py-2 rounded-md transition-colors cursor-pointer shadow-xs"
+              >
+                {isPaused ? <Play size={12} className="fill-current" /> : <Pause size={12} />}
+                <span>{isPaused ? "Resume" : "Pause"}</span>
+              </button>
+            )}
+            {onComplete && (
+              <button
+                type="button"
+                onClick={onComplete}
+                disabled={isPending}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold bg-[var(--text-primary)] hover:opacity-90 text-[var(--surface-0)] px-4 py-2 rounded-md transition-opacity cursor-pointer shadow-xs"
+              >
+                <CheckCircle2 size={13} />
+                <span>Complete focus</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
     );
@@ -237,16 +275,16 @@ export function CurrentFocusCard({
   if (isChoosing) {
     return (
       <div
-        className={`rounded-xl border border-border-subtle bg-bg-card p-5 sm:p-6 space-y-4 ${className}`}
+        className={`rounded-xl border border-border-subtle bg-bg-card p-5 sm:p-6 space-y-4 shadow-2xs ${className}`}
       >
         <div className="flex items-center justify-between">
           <span className="text-xs font-semibold text-text-primary">
-            Select focus target
+            Choose a focus target
           </span>
           <button
             type="button"
             onClick={() => setIsChoosing(false)}
-            className="text-xs text-text-muted hover:text-text-primary transition-colors cursor-pointer"
+            className="text-xs text-text-muted hover:text-text-primary transition-colors cursor-pointer px-2 py-1 rounded-md hover:bg-bg-secondary"
           >
             Cancel
           </button>
@@ -273,7 +311,8 @@ export function CurrentFocusCard({
                       onTargetChange?.({ kind: "task", taskId: task.id });
                       setIsChoosing(false);
                     }}
-                    className="w-full flex items-center justify-between px-3.5 py-2.5 hover:bg-bg-secondary/60 cursor-pointer transition-colors text-left"
+                    aria-pressed={isCurrent}
+                    className="w-full flex items-center justify-between px-3.5 py-2.5 hover:bg-bg-secondary/60 focus-visible:bg-bg-secondary/60 focus-visible:outline-none cursor-pointer transition-colors text-left"
                   >
                     <div className="flex items-center gap-2.5 min-w-0 flex-1">
                       <span
@@ -287,19 +326,16 @@ export function CurrentFocusCard({
                         {task.title}
                       </span>
                       {task.goalTitle && (
-                        <span className="text-[10px] text-text-muted bg-bg-secondary px-1.5 py-0.5 rounded border border-border-subtle truncate">
+                        <span className="text-[10px] text-text-muted bg-bg-secondary px-1.5 py-0.5 rounded border border-border-subtle truncate max-w-[140px]">
                           {task.goalTitle}
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-3 shrink-0 ml-3">
-                      <span className="text-xs font-mono text-text-muted">
-                        {task.plannedDurationMinutes != null
-                          ? `${task.plannedDurationMinutes}m`
-                          : "No estimate"}
-                      </span>
-                      <PriorityBadge priority={task.priority} />
-                    </div>
+                    <span className="text-xs font-mono text-text-muted shrink-0 ml-3">
+                      {task.plannedDurationMinutes != null
+                        ? `${task.plannedDurationMinutes}m`
+                        : "No estimate"}
+                    </span>
                   </button>
                 );
               })}
@@ -317,10 +353,10 @@ export function CurrentFocusCard({
               onTargetChange?.({ kind: "independent", topic: customTopic });
               setIsChoosing(false);
             }}
-            className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg border border-border-subtle bg-bg-secondary/20 hover:bg-bg-secondary/60 cursor-pointer transition-colors text-left"
+            className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg border border-border-subtle bg-bg-secondary/20 hover:bg-bg-secondary/60 focus-visible:outline focus-visible:outline-1 focus-visible:outline-border-strong cursor-pointer transition-colors text-left"
           >
             <span className="text-xs font-medium text-text-primary">
-              Start an independent focus block
+              Focus on something else — an unlinked block
             </span>
             <ChevronRight size={13} className="text-text-muted" />
           </button>
@@ -353,19 +389,19 @@ export function CurrentFocusCard({
 
     return (
       <div
-        className={`rounded-xl border border-border-subtle bg-bg-card p-6 space-y-4 ${className}`}
+        className={`rounded-xl border border-border-subtle bg-bg-card p-5 sm:p-6 space-y-4 shadow-2xs ${className}`}
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <span className="w-2 h-2 rounded-full bg-text-primary" />
             <span className="text-xs font-medium text-text-muted">
-              Ready to Focus
+              Ready to focus
             </span>
           </div>
           <button
             type="button"
             onClick={() => setIsChoosing(true)}
-            className="inline-flex items-center gap-0.5 text-xs text-text-muted hover:text-text-primary transition-colors cursor-pointer"
+            className="inline-flex items-center gap-0.5 text-xs text-text-muted hover:text-text-primary transition-colors cursor-pointer px-2 py-1 rounded-md hover:bg-bg-secondary"
           >
             <span>Switch task</span>
             <ChevronRight size={13} />
@@ -376,25 +412,24 @@ export function CurrentFocusCard({
           <h2 className="text-lg sm:text-xl font-semibold text-text-primary tracking-tight">
             {focusTask.title}
           </h2>
+          {/* Metadata: at most two chips — the goal, the task-level estimate */}
           <div className="flex items-center gap-3 text-xs text-text-muted flex-wrap">
             {focusTask.goalTitle ? (
               <span className="flex items-center gap-1 text-text-secondary">
-                <Target size={12} className="text-text-muted" />
-                <span>Goal: {focusTask.goalTitle}</span>
+                <Target size={11} className="text-text-muted" />
+                <span className="truncate max-w-[260px]">{focusTask.goalTitle}</span>
               </span>
             ) : (
               <span>Independent Task</span>
             )}
-            <span>·</span>
             <span className="flex items-center gap-1 font-mono">
               <Clock size={11} />
               <span>
                 {focusTask.plannedDurationMinutes != null
-                  ? `Task planned: ${focusTask.plannedDurationMinutes}m`
-                  : "No plan set"}
+                  ? `${focusTask.plannedDurationMinutes}m planned for the whole task`
+                  : "No plan set — session stays open-ended"}
               </span>
             </span>
-            <PriorityBadge priority={focusTask.priority} />
           </div>
         </div>
 
@@ -411,10 +446,10 @@ export function CurrentFocusCard({
             type="button"
             onClick={() => onStartFocus?.(focusTarget, selectedDuration)}
             disabled={isPending}
-            className="inline-flex items-center gap-1.5 rounded-md bg-text-primary hover:opacity-90 text-bg-default text-xs font-medium px-4 py-2 transition-opacity cursor-pointer shadow-xs"
+            className="inline-flex items-center gap-1.5 rounded-md bg-text-primary hover:opacity-90 text-bg-default text-xs font-medium px-4 py-2 transition-opacity cursor-pointer shadow-xs focus-visible:outline focus-visible:outline-1 focus-visible:outline-border-strong"
           >
             <Play size={11} className="fill-current" />
-            <span>{selectedDuration != null ? `Start Focus (${selectedDuration}m)` : "Start Focus"}</span>
+            <span>{selectedDuration != null ? `Start focus (${selectedDuration}m)` : "Start focus"}</span>
           </button>
         </div>
       </div>
@@ -424,7 +459,7 @@ export function CurrentFocusCard({
   // 3. INDEPENDENT FOCUS (default when nothing is chosen)
   return (
     <div
-      className={`rounded-xl border border-border-subtle bg-bg-card p-5 sm:p-6 space-y-4 ${className}`}
+      className={`rounded-xl border border-border-subtle bg-bg-card p-5 sm:p-6 space-y-4 shadow-2xs ${className}`}
     >
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
@@ -436,7 +471,7 @@ export function CurrentFocusCard({
         <button
           type="button"
           onClick={() => setIsChoosing(true)}
-          className="inline-flex items-center gap-0.5 text-xs text-text-muted hover:text-text-primary transition-colors cursor-pointer"
+          className="inline-flex items-center gap-0.5 text-xs text-text-muted hover:text-text-primary transition-colors cursor-pointer px-2 py-1 rounded-md hover:bg-bg-secondary"
         >
           <span>Choose a task instead</span>
           <ChevronRight size={13} />
@@ -477,10 +512,10 @@ export function CurrentFocusCard({
               );
             }}
             disabled={isPending || !customTopic.trim()}
-            className="inline-flex items-center gap-1.5 rounded-md bg-text-primary hover:opacity-90 text-bg-default text-xs font-medium px-4 py-2 transition-opacity cursor-pointer shadow-xs shrink-0 disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 rounded-md bg-text-primary hover:opacity-90 text-bg-default text-xs font-medium px-4 py-2 transition-opacity cursor-pointer shadow-xs shrink-0 disabled:opacity-40 focus-visible:outline focus-visible:outline-1 focus-visible:outline-border-strong"
           >
             <Play size={11} className="fill-current" />
-            <span>Start Focus</span>
+            <span>Start focus</span>
           </button>
         </div>
       </div>

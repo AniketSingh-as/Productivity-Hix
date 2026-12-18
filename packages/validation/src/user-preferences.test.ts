@@ -79,6 +79,39 @@ describe("User Preferences Schema", () => {
     assert.ok(idx2358 > idx2330);
   });
 
+  test("partial update preserves omitted booleans including suppressCheckInsDuringFocus", () => {
+    const update = userPreferencesUpdateSchema.parse({
+      quietHoursEnabled: false,
+    });
+    assert.equal(update.quietHoursEnabled, false);
+    assert.equal("suppressCheckInsDuringFocus" in update, false);
+  });
+
+  test("rejects invalid IANA timezones and only canonicalizes exact Asia/Calcutta", () => {
+    const canonical = userPreferencesUpdateSchema.parse({ timezone: "Asia/Calcutta" });
+    assert.equal(canonical.timezone, "Asia/Kolkata");
+    const autoZone = userPreferencesUpdateSchema.parse({ timezone: null });
+    assert.equal(autoZone.timezone, null);
+    assert.throws(() => userPreferencesUpdateSchema.parse({ timezone: "Not/A_Zone" }));
+    assert.throws(() => userPreferencesUpdateSchema.parse({ timezone: "Fake/Calcutta" }));
+  });
+
+  test("rejects equal quietHoursStart and quietHoursEnd when quiet hours enabled", () => {
+    assert.throws(() =>
+      userPreferencesSchema.parse({
+        quietHoursEnabled: true,
+        quietHoursStart: "22:00",
+        quietHoursEnd: "22:00",
+      }),
+    );
+    const disabledOk = userPreferencesSchema.parse({
+      quietHoursEnabled: false,
+      quietHoursStart: "22:00",
+      quietHoursEnd: "22:00",
+    });
+    assert.equal(disabledOk.quietHoursEnabled, false);
+  });
+
   test("normalizeTimezone converts Asia/Calcutta to Asia/Kolkata", () => {
     const parsed = userPreferencesSchema.parse({ timezone: "Asia/Calcutta" });
     assert.equal(parsed.timezone, "Asia/Kolkata");

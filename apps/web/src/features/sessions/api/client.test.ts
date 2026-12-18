@@ -51,4 +51,28 @@ describe("createCheckIn payload honesty (focus debrief)", () => {
     expect(payload.questionVersion).toBe("v1");
     expect(payload.source).toBe("web_focus_ended");
   });
+
+  it("finishSession omits notes unless explicitly provided and preserves stored topics", async () => {
+    const { finishSession } = await import("./client");
+    await finishSession("sess_001");
+    expect(apiFetchCalls).toHaveLength(1);
+    const bodyWithoutNotes = JSON.parse((apiFetchCalls[0].init as { body: string }).body);
+    expect("notes" in bodyWithoutNotes).toBe(false);
+    expect(typeof bodyWithoutNotes.endedAt).toBe("string");
+
+    await finishSession("sess_002", "User reflection note");
+    const bodyWithNotes = JSON.parse((apiFetchCalls[1].init as { body: string }).body);
+    expect(bodyWithNotes.notes).toBe("User reflection note");
+  });
+
+  it("getSessionsObservedBatched chunks >50 ids into batches of at most 50", async () => {
+    const { getSessionsObservedBatched } = await import("./client");
+    const ids = Array.from({ length: 105 }, (_, i) => `s_${i}`);
+    await getSessionsObservedBatched(ids);
+    expect(apiFetchCalls).toHaveLength(3);
+    const firstQuery = new URLSearchParams(apiFetchCalls[0].path.split("?")[1]).get("ids")!.split(",");
+    const thirdQuery = new URLSearchParams(apiFetchCalls[2].path.split("?")[1]).get("ids")!.split(",");
+    expect(firstQuery).toHaveLength(50);
+    expect(thirdQuery).toHaveLength(5);
+  });
 });

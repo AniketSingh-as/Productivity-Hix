@@ -1,26 +1,21 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import {
-  Flame,
-  PlayCircle,
-  ListTodo,
-  CheckCircle2,
+  Calendar,
+  Check,
   ChevronDown,
   ChevronRight,
-  Calendar,
   Clock,
-  Check,
   History,
-  AlertCircle,
+  Kanban,
+  List,
+  ListFilter,
+  Plus,
   RefreshCw,
-  ArrowRight,
-  Target,
-  Inbox,
-  Sparkles,
+  Search,
 } from "lucide-react";
-import { resolveProductiveDay, type Task } from "@repo/types";
-import { format } from "date-fns";
+import { resolveProductiveDay, type Task, type TaskPriority } from "@repo/types";
 import {
   compareByEffectiveDateAsc,
   isBacklogTask,
@@ -29,6 +24,7 @@ import {
   isUpcomingTask,
   resolveTargetDate,
 } from "../lib/task-scopes";
+import type { BoardColumnId } from "../lib/board";
 import {
   buildHistoryGroups,
   formatHistoryDayLabel,
@@ -40,28 +36,145 @@ import { useTasksList } from "../api/queries";
 import { useSessionsList } from "@features/sessions/api/queries";
 import { useTodayPlan } from "@features/today/api/queries";
 import { useUpdateTaskMutation } from "../api/mutations";
+import { useStartTaskSessionMutation } from "@features/sessions/api/mutations";
 import { ActiveSessionBanner } from "./active-session-banner";
-import { TaskQuickAdd } from "./task-quick-add";
+import { FloatingMenu } from "./floating-menu";
+import { TaskComposer } from "./task-composer";
 import { TaskItem } from "./task-item";
 import { TaskDetailDrawer } from "./task-detail-drawer";
-import { PageContainer, PageHeader, Section, SectionHeader } from "@shared/components/layout";
+import { TaskBoard } from "./board/task-board";
 
-type FilterTab = "today" | "overdue" | "backlog" | "history";
+export type TasksMainView = "board" | "list" | "history";
+export type ListSmartScope = "today" | "overdue" | "upcoming" | "backlog";
+export type PriorityFilter = "all" | TaskPriority;
+
+function formatHoursMinutes(totalMinutes: number): string {
+  const h = Math.floor(totalMinutes / 60);
+  const m = totalMinutes % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}h`;
+  return `${h}h ${m}m`;
+}
 
 export function TaskPageClient() {
-  const { data: tasks = [], isLoading: isLoadingTasks } = useTasksList();
+  const tasksQuery = useTasksList();
   const { data: sessions = [] } = useSessionsList();
   const { data: todayPlan } = useTodayPlan();
   const updateTaskMutation = useUpdateTaskMutation();
+  const startSessionMutation = useStartTaskSessionMutation();
 
-  const [filterTab, setFilterTab] = useState<FilterTab>("today");
+  // Single view owner: Board | List | History
+  const [mainView, setMainView] = useState<TasksMainView>("board");
+  const [listScope, setListScope] = useState<ListSmartScope>("today");
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [priorityFilter, setPriorityFilter] = useState<PriorityFilter>("all");
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [headerComposerOpen, setHeaderComposerOpen] = useState(false);
+  const [addingBoardLane, setAddingBoardLane] = useState<BoardColumnId | null>(null);
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
-  const [showCompleted, setShowCompleted] = useState(true);
+  const [showCompleted, setShowCompleted] = useState(false);
+  const [visibleHistoryDays, setVisibleHistoryDays] = useState(14);
+  const [isXlDesktop, setIsXlDesktop] = useState(false);
 
-  // Date context: Today tab is always anchored to the current productive
-  // day. A future plan.date must never promote Today forward (see
-  // resolveTargetDate) — otherwise Oct 2 tasks leak into Today's Priorities.
+  const restoredRef = useRef(false);
+  const urlTaskHandledRef = useRef(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const inlineComposerInputRef = useRef<HTMLInputElement | null>(null);
+  const lastTriggerRef = useRef<HTMLElement | null>(null);
+  const filterBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  // Deep link handler: /tasks?taskId=<id> or /tasks?task=<id> opens that exact task in inspector
+  useEffect(() => {
+    if (urlTaskHandledRef.current || !tasksQuery.isSuccess || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const linkedTaskId = params.get("taskId") ?? params.get("task");
+    if (!linkedTaskId) {
+      urlTaskHandledRef.current = true;
+      return;
+    }
+    urlTaskHandledRef.current = true;
+    const found = tasksQuery.data?.find((t) => t.id === linkedTaskId);
+    if (found) {
+      setSelectedTask(found);
+    }
+  }, [tasksQuery.isSuccess, tasksQuery.data]);
+
+  // Restore saved view preference once without remounting parent
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("phix.tasks.mainView");
+      if (saved === "board" || saved === "list" || saved === "history") {
+        setMainView(saved);
+      }
+    } catch {}
+  }, []);
+
+  const selectMainView = useCallback((next: TasksMainView) => {
+    if (next === "history") setVisibleHistoryDays(14);
+    setMainView(next);
+    setHeaderComposerOpen(false);
+    setAddingBoardLane(null);
+    try {
+      window.localStorage.setItem("phix.tasks.mainView", next);
+    } catch {}
+  }, []);
+
+  // Global "/" search shortcut — strictly ignored while typing in fields
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName;
+        if (
+          tag === "INPUT" ||
+          tag === "TEXTAREA" ||
+          tag === "SELECT" ||
+          target.isContentEditable
+        ) {
+          return;
+        }
+      }
+      e.preventDefault();
+      searchInputRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1280px)");
+    const update = () => setIsXlDesktop(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+
+  const openInspector = useCallback((task: Task) => {
+    if (typeof document !== "undefined" && document.activeElement instanceof HTMLElement) {
+      lastTriggerRef.current = document.activeElement;
+    }
+    setSelectedTask(task);
+  }, []);
+
+  const closeInspector = useCallback(() => {
+    setSelectedTask(null);
+    const trigger = lastTriggerRef.current;
+    if (trigger && trigger.isConnected) {
+      requestAnimationFrame(() => trigger.focus());
+    }
+  }, []);
+
+  // Flash-free query resolution:
+  // Only show initial skeleton when data is unresolved AND no error occurred yet.
+  // Keep last resolved array (including []) continuously through background refetches.
+  const hasResolvedTasks = tasksQuery.data !== undefined;
+  const tasks = useMemo(() => tasksQuery.data ?? [], [tasksQuery.data]);
+  const isInitialLoading = !hasResolvedTasks && !tasksQuery.isError && tasksQuery.isPending;
+  const isInitialError = !hasResolvedTasks && tasksQuery.isError;
+  const isRefreshError = hasResolvedTasks && tasksQuery.isError;
+
   const localTodayDate = resolveProductiveDay(new Date());
   const todayDate = resolveTargetDate(todayPlan?.date, localTodayDate);
   const todayGoalIds = useMemo(
@@ -69,825 +182,724 @@ export function TaskPageClient() {
     [todayPlan]
   );
 
-  // Keep selectedTask in sync with fresh query data
   const activeSelectedTask = useMemo(() => {
     if (!selectedTask) return null;
-    return tasks.find((t) => t.id === selectedTask.id) || selectedTask;
+    return tasks.find((t) => t.id === selectedTask.id) ?? selectedTask;
   }, [tasks, selectedTask]);
 
-  // 1. Overdue / Missed tasks from previous days (canonical scope: productive-day aware).
-  const overdueTasks = useMemo(() => {
-    return tasks.filter((t) => isOverdueTask(t, todayDate, todayGoalIds));
-  }, [tasks, todayDate, todayGoalIds]);
+  const hasActiveFilter = searchQuery.trim().length > 0 || priorityFilter !== "all";
 
-  // 2. Tasks belonging specifically to Today (canonical scope; cancelled never actionable).
-  const todayTasks = useMemo(() => {
+  const clearFilters = useCallback(() => {
+    setSearchQuery("");
+    setPriorityFilter("all");
+  }, []);
+
+  const filteredTasks = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return tasks.filter((t) => {
-      if (t.status === "cancelled") return false;
-      return isTodayTask(t, todayDate, todayGoalIds);
+      if (priorityFilter !== "all" && (t.priority || "none") !== priorityFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        t.title.toLowerCase().includes(q) ||
+        (t.description ?? "").toLowerCase().includes(q) ||
+        (t.goalTitle ?? "").toLowerCase().includes(q)
+      );
     });
-  }, [tasks, todayDate, todayGoalIds]);
+  }, [tasks, searchQuery, priorityFilter]);
 
-  // Incomplete tasks for today
-  const todayTodos = useMemo(() => {
-    return todayTasks.filter((t) => t.status === "todo" || t.status === "in_progress");
-  }, [todayTasks]);
-
-  // Completed tasks for today
-  const todayCompleted = useMemo(() => {
-    return todayTasks.filter((t) => t.status === "done");
-  }, [todayTasks]);
-
-  // Today's Priorities: Top 3 high priority tasks of today
-  const todayPriorities = useMemo(() => {
-    const high = todayTodos.filter((t) => t.priority === "high");
-    return high.length >= 3
-      ? high.slice(0, 3)
-      : [
-          ...high,
-          ...todayTodos.filter((t) => t.priority !== "high").slice(0, 3 - high.length),
-        ];
-  }, [todayTodos]);
-
-  const todayPriorityIds = useMemo(
-    () => new Set(todayPriorities.map((t) => t.id)),
-    [todayPriorities]
+  const overdueTasks = useMemo(
+    () => filteredTasks.filter((t) => isOverdueTask(t, todayDate, todayGoalIds)),
+    [filteredTasks, todayDate, todayGoalIds]
   );
 
-  // Today's In Progress tasks
-  const todayInProgress = useMemo(() => {
-    return todayTasks.filter((t) => t.hasActiveSession || t.status === "in_progress");
-  }, [todayTasks]);
-
-  const todayInProgressIds = useMemo(
-    () => new Set(todayInProgress.map((t) => t.id)),
-    [todayInProgress]
+  const todayTasks = useMemo(
+    () =>
+      filteredTasks.filter(
+        (t) => t.status !== "cancelled" && isTodayTask(t, todayDate, todayGoalIds)
+      ),
+    [filteredTasks, todayDate, todayGoalIds]
   );
 
-  // Today's Up Next: Remaining today's tasks (not in priorities and not currently in progress)
-  const todayUpNext = useMemo(() => {
-    return todayTodos.filter(
-      (t) => !todayPriorityIds.has(t.id) && !todayInProgressIds.has(t.id)
-    );
-  }, [todayTodos, todayPriorityIds, todayInProgressIds]);
+  const {
+    inProgressTasks,
+    highPriorityTasks,
+    otherTodayTasks,
+    completedTodayTasks,
+  } = useMemo(() => {
+    const inProgress: Task[] = [];
+    const high: Task[] = [];
+    const other: Task[] = [];
+    const completed: Task[] = [];
+    const seen = new Set<string>();
 
-  // 3. Upcoming vs Backlog split (Todoist Upcoming / Linear backlog semantics):
-  // Upcoming = future-scheduled or future-due, sorted ascending so Sep 28
-  // surfaces before Sep 30. Backlog = genuinely unscheduled (no date at all).
-  const upcomingTasks = useMemo(() => {
-    return tasks
-      .filter((t) => isUpcomingTask(t, todayDate, todayGoalIds))
-      .sort(compareByEffectiveDateAsc);
-  }, [tasks, todayDate, todayGoalIds]);
-
-  const backlogTasks = useMemo(() => {
-    return tasks.filter((t) => isBacklogTask(t, todayDate, todayGoalIds));
-  }, [tasks, todayDate, todayGoalIds]);
-
-  // Legacy combined count (upcoming + unscheduled) for the tab badge.
-  const backlogTotalCount = upcomingTasks.length + backlogTasks.length;
-
-  // Planned time for today's incomplete tasks — summed over ESTIMATED tasks
-  // only; unestimated ones surface as coverage, not as zero.
-  const todayPlannedStats = useMemo(() => {
-    const estimated = todayTodos.filter((t) => t.plannedDurationMinutes != null);
+    for (const t of todayTasks) {
+      if (seen.has(t.id)) continue;
+      seen.add(t.id);
+      if (t.status === "done") completed.push(t);
+      else if (t.hasActiveSession || t.status === "in_progress") inProgress.push(t);
+      else if (t.priority === "high") high.push(t);
+      else other.push(t);
+    }
     return {
-      total: estimated.reduce((acc, t) => acc + (t.plannedDurationMinutes as number), 0),
-      estimatedCount: estimated.length,
-      taskCount: todayTodos.length,
+      inProgressTasks: inProgress,
+      highPriorityTasks: high,
+      otherTodayTasks: other,
+      completedTodayTasks: completed,
     };
-  }, [todayTodos]);
-  const todayPlannedMinutes = todayPlannedStats.total;
+  }, [todayTasks]);
 
-  // Actual focus recorded TODAY (session-occurrence day, all sessions).
-  // Must NOT sum cumulative per-task totals: those include sessions from
-  // earlier days and inflated this ribbon (e.g. Sept 12/25 focus counted
-  // into Sept 28). Per-task cumulative stays correct as "total invested".
-  const todayActualMinutes = useMemo(() => {
-    const seconds = sumSessionSecondsForDay(sessions, todayDate);
-    return Math.round(seconds / 60);
-  }, [sessions, todayDate]);
+  const upcomingTasks = useMemo(
+    () =>
+      filteredTasks
+        .filter((t) => isUpcomingTask(t, todayDate, todayGoalIds))
+        .sort(compareByEffectiveDateAsc),
+    [filteredTasks, todayDate, todayGoalIds]
+  );
 
-  // 4. History / Logbook day groups (production semantics):
-  // finished work grouped by completion day, past-or-today scheduled work by
-  // its scheduled day; future upcoming + dateless backlog incompletes are
-  // excluded so they can never pollute the logbook. Newest day first.
-  const [visibleHistoryDays, setVisibleHistoryDays] = useState(14);
+  const backlogTasks = useMemo(
+    () => filteredTasks.filter((t) => isBacklogTask(t, todayDate, todayGoalIds)),
+    [filteredTasks, todayDate, todayGoalIds]
+  );
+
+  const todayOpenCount = inProgressTasks.length + highPriorityTasks.length + otherTodayTasks.length;
+
+  const todayInlineSummary = useMemo(() => {
+    const open = [...inProgressTasks, ...highPriorityTasks, ...otherTodayTasks];
+    const estimated = open.filter((t) => t.plannedDurationMinutes != null);
+    const plannedMins = estimated.reduce(
+      (sum, t) => sum + (t.plannedDurationMinutes as number),
+      0
+    );
+    const focusedMins = Math.round(sumSessionSecondsForDay(sessions, todayDate) / 60);
+    const parts: string[] = [];
+    if (open.length > 0 && estimated.length > 0) {
+      parts.push(`${formatHoursMinutes(plannedMins)} planned (${estimated.length}/${open.length})`);
+    }
+    if (focusedMins > 0) {
+      parts.push(`${formatHoursMinutes(focusedMins)} focused`);
+    }
+    return parts.join(" · ");
+  }, [inProgressTasks, highPriorityTasks, otherTodayTasks, sessions, todayDate]);
+
   const historyEligible = useMemo(
-    () => historyEligibleTasks(tasks, todayDate),
-    [tasks, todayDate]
+    () => historyEligibleTasks(filteredTasks, todayDate),
+    [filteredTasks, todayDate]
   );
   const historyGroups = useMemo(() => {
-    const groups = buildHistoryGroups(tasks, todayDate, historyFilter, sessions);
+    const groups = buildHistoryGroups(filteredTasks, todayDate, historyFilter, sessions);
     return groups.map((g) => ({ ...g, label: formatHistoryDayLabel(g.date, todayDate) }));
-  }, [tasks, todayDate, historyFilter, sessions]);
+  }, [filteredTasks, todayDate, historyFilter, sessions]);
   const visibleHistoryGroups = useMemo(
     () => historyGroups.slice(0, visibleHistoryDays),
     [historyGroups, visibleHistoryDays]
   );
 
-  const historyTotalTasksCount = historyEligible.length;
-  const historyCompletedTasksCount = historyEligible.filter((t) => t.status === "done").length;
-  const historyMissedTasksCount = historyEligible.filter(
+  const historyTotalCount = historyEligible.length;
+  const historyCompletedCount = historyEligible.filter((t) => t.status === "done").length;
+  const historyMissedCount = historyEligible.filter(
     (t) => t.status !== "done" && t.status !== "cancelled"
   ).length;
 
-  const formatHoursMinutes = (totalMinutes: number) => {
-    const h = Math.floor(totalMinutes / 60);
-    const m = totalMinutes % 60;
-    if (h === 0) return `${m}m`;
-    if (m === 0) return `${h}h`;
-    return `${h}h ${m}m`;
-  };
+  const handleToggleDone = useCallback(
+    (task: Task) => {
+      const nextStatus = task.status === "done" ? "todo" : "done";
+      updateTaskMutation.mutate({
+        id: task.id,
+        input: { status: nextStatus },
+      });
+    },
+    [updateTaskMutation]
+  );
 
-  const handleRescheduleTo = (task: Task, date: string | null) => {
-    updateTaskMutation.mutate({
-      id: task.id,
-      input: { productiveDate: date },
-    });
-  };
+  const handleStartFocus = useCallback(
+    (task: Task) => {
+      startSessionMutation.mutate(task.id);
+    },
+    [startSessionMutation]
+  );
 
-  // Actions to reschedule overdue or backlog tasks to today
-  const handleRescheduleToToday = (task: Task) => {
-    handleRescheduleTo(task, todayDate);
-  };
+  const handleRescheduleToToday = useCallback(
+    (task: Task) => {
+      updateTaskMutation.mutate({
+        id: task.id,
+        input: { productiveDate: todayDate },
+      });
+    },
+    [updateTaskMutation, todayDate]
+  );
 
-  const handleRescheduleAllOverdue = async () => {
+  const handleRescheduleAllOverdue = useCallback(() => {
     for (const t of overdueTasks) {
       updateTaskMutation.mutate({
         id: t.id,
         input: { productiveDate: todayDate },
       });
     }
+  }, [overdueTasks, updateTaskMutation, todayDate]);
+
+  // Empty workspace composer (Board view + 0 total tasks + no filter) hides duplicate header CTA
+  const isGenuineEmptyWorkspace =
+    hasResolvedTasks && tasks.length === 0 && !hasActiveFilter;
+  const showHeaderAddButton = !(mainView === "board" && isGenuineEmptyWorkspace);
+
+  const listScopeTabs: Array<{ id: ListSmartScope; label: string; count: number }> = [
+    { id: "today", label: "Today", count: todayOpenCount },
+    { id: "overdue", label: "Overdue", count: overdueTasks.length },
+    { id: "upcoming", label: "Upcoming", count: upcomingTasks.length },
+    { id: "backlog", label: "Backlog", count: backlogTasks.length },
+  ];
+
+  const renderListGroup = (title: string, items: Task[], onReschedule?: (t: Task) => void) => {
+    if (items.length === 0) return null;
+    return (
+      <section className="space-y-2">
+        <div className="flex items-center justify-between px-1">
+          <h2 className="text-[14px] font-semibold text-tasks-text">{title}</h2>
+          <span className="text-[13px] font-medium tabular-nums text-tasks-muted">
+            {items.length}
+          </span>
+        </div>
+        <div className="divide-y divide-tasks-divider rounded-[10px] border border-tasks-edge bg-tasks-card overflow-hidden">
+          {items.map((task) => (
+            <TaskItem
+              key={task.id}
+              task={task}
+              selected={activeSelectedTask?.id === task.id}
+              onSelect={openInspector}
+              onRescheduleToday={onReschedule}
+            />
+          ))}
+        </div>
+      </section>
+    );
   };
 
   return (
-    <PageContainer>
-      {/* 1. Header & Context */}
-      <PageHeader
-        title="Tasks"
-        subtitle="Deliberate intentions, priorities, history, and execution tracking"
-        breadcrumbs={[
-          { label: "Home", href: "/" },
-          { label: "Tasks" },
-        ]}
-      />
+    <div className="min-h-[calc(100dvh-3.5rem)] lg:min-h-dvh w-full bg-tasks-canvas text-tasks-text px-4 sm:px-6 lg:px-8 pt-7 pb-10">
+      {/* Row 1: Compact Heading + Search (/) + Add task */}
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-[28px] leading-[34px] font-semibold tracking-tight text-tasks-text">
+          Tasks
+        </h1>
 
-      {/* 2. Workload Ribbon (Context-aware based on active view) */}
-      <div className="rounded-xl border border-border-subtle bg-bg-card grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-border-subtle overflow-hidden">
-        <div className="p-4">
-          <span className="text-xs text-text-muted block mb-1">
-            {filterTab === "history" ? "Active Cycle" : "Today"}
-          </span>
-          <div className="flex items-center gap-1.5 text-sm font-semibold text-text-primary">
-            <Calendar size={13} className="text-text-muted shrink-0" />
-            <span className="truncate" suppressHydrationWarning>{format(new Date(), "EEEE, MMM d")}</span>
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="relative flex items-center">
+            <Search
+              size={16}
+              className="absolute left-3 text-tasks-muted pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              ref={searchInputRef}
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search tasks"
+              aria-label="Search tasks"
+              aria-keyshortcuts="/"
+              className="h-9 w-48 sm:w-56 pl-9 pr-8 rounded-lg border border-tasks-edge bg-tasks-card text-[13px] text-tasks-text placeholder:text-tasks-muted hover:border-tasks-accent/50 focus:outline-none focus:border-tasks-accent focus:ring-2 focus:ring-tasks-accent/20 transition-all duration-150"
+            />
+            {!searchQuery && (
+              <kbd
+                aria-hidden="true"
+                className="pointer-events-none absolute right-2.5 px-1.5 py-0.5 rounded border border-tasks-edge text-[11px] font-mono text-tasks-muted leading-none"
+              >
+                /
+              </kbd>
+            )}
           </div>
-        </div>
 
-        <div className="p-4">
-          <span className="text-xs text-text-muted block mb-1">
-            {filterTab === "history"
-              ? "Total Tasks Logged"
-              : filterTab === "backlog"
-              ? "Backlog Workload"
-              : "Planned for Today"}
-          </span>
-          <div className="text-lg font-semibold font-mono tabular-nums text-text-primary">
-            {filterTab === "history"
-              ? `${historyTotalTasksCount} tasks`
-              : filterTab === "backlog"
-              ? `${backlogTotalCount} tasks (${upcomingTasks.length} upcoming)`
-              : `${formatHoursMinutes(todayPlannedMinutes)} · ${todayPlannedStats.estimatedCount} of ${todayPlannedStats.taskCount} estimated`}
-          </div>
+          {showHeaderAddButton && (
+            <button
+              type="button"
+              onClick={() => {
+                if (mainView === "list") {
+                  setHeaderComposerOpen(true);
+                  requestAnimationFrame(() => inlineComposerInputRef.current?.focus());
+                } else if (mainView === "board") {
+                  setHeaderComposerOpen((v) => !v);
+                  setAddingBoardLane(null);
+                  requestAnimationFrame(() => inlineComposerInputRef.current?.focus());
+                } else {
+                  setHeaderComposerOpen((v) => !v);
+                  requestAnimationFrame(() => inlineComposerInputRef.current?.focus());
+                }
+              }}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-[13px] font-medium bg-tasks-btn text-tasks-btn-text hover:brightness-105 transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tasks-accent"
+            >
+              <Plus size={16} aria-hidden="true" />
+              <span>Add task</span>
+            </button>
+          )}
         </div>
+      </header>
 
-        <div className="p-4">
-          <span className="text-xs text-text-muted block mb-1">
-            {filterTab === "history" ? "All-Time Completed" : "Actual Focus Today"}
-          </span>
-          <div className="text-lg font-semibold font-mono tabular-nums text-text-primary">
-            {filterTab === "history"
-              ? `${historyCompletedTasksCount} (${historyTotalTasksCount > 0 ? Math.round((historyCompletedTasksCount / historyTotalTasksCount) * 100) : 0}%)`
-              : formatHoursMinutes(todayActualMinutes)}
-          </div>
-        </div>
+      {/* Row 2: Board | List | History tabs (2px active underline) + Filter right */}
+      <div className="mt-5 border-b border-tasks-divider flex items-center justify-between gap-4">
+        <nav aria-label="Task views" className="flex items-center gap-6">
+          {(
+            [
+              { id: "board", label: "Board", Icon: Kanban },
+              { id: "list", label: "List", Icon: List },
+              { id: "history", label: "History", Icon: History },
+            ] as const
+          ).map(({ id, label, Icon }) => {
+            const active = mainView === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => selectMainView(id)}
+                aria-current={active ? "page" : undefined}
+                className={`inline-flex items-center gap-2 pb-2.5 pt-1 text-[14px] font-medium border-b-2 -mb-px transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tasks-accent ${
+                  active
+                    ? "border-tasks-accent text-tasks-text font-semibold"
+                    : "border-transparent text-tasks-muted hover:text-tasks-text"
+                }`}
+              >
+                <Icon size={16} className={active ? "text-tasks-accent" : ""} aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </nav>
 
-        <div className="p-4">
-          <span className="text-xs text-text-muted block mb-1">
-            {filterTab === "overdue"
-              ? "Overdue from Past"
-              : filterTab === "backlog"
-              ? "Upcoming / Unscheduled"
-              : filterTab === "history"
-              ? "Missed / Incomplete"
-              : "Incomplete Today"}
-          </span>
-          <div
-            className={`text-lg font-semibold font-mono tabular-nums ${
-              overdueTasks.length > 0 && filterTab === "overdue"
-                ? "text-rose-600 dark:text-rose-400"
-                : "text-text-primary"
+        <div className="relative pb-2">
+          <button
+            ref={filterBtnRef}
+            type="button"
+            onClick={() => setFilterOpen((v) => !v)}
+            aria-expanded={filterOpen}
+            aria-haspopup="menu"
+            className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-[13px] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tasks-accent ${
+              priorityFilter !== "all"
+                ? "text-tasks-accent bg-tasks-selected"
+                : "text-tasks-muted hover:bg-tasks-selected/60 hover:text-tasks-text"
             }`}
           >
-            {filterTab === "overdue"
-              ? overdueTasks.length
-              : filterTab === "backlog"
-              ? backlogTotalCount
-              : filterTab === "history"
-              ? historyMissedTasksCount
-              : todayTodos.length}
-          </div>
+            <ListFilter size={16} aria-hidden="true" />
+            <span>Filter</span>
+            {priorityFilter !== "all" && (
+              <span className="text-[11px] capitalize">· {priorityFilter}</span>
+            )}
+          </button>
+
+          <FloatingMenu
+            open={filterOpen}
+            anchorRef={filterBtnRef}
+            onClose={() => setFilterOpen(false)}
+            align="right"
+            estimatedHeight={220}
+          >
+            <div
+              role="menu"
+              aria-label="Filter tasks by priority"
+              className="w-44 rounded-[10px] border border-tasks-edge bg-tasks-card shadow-lg py-1 text-[13px]"
+            >
+              <div className="px-3 py-1 text-[11px] font-medium text-tasks-muted">
+                Priority
+              </div>
+              {(
+                [
+                  ["all", "All priorities"],
+                  ["high", "High"],
+                  ["medium", "Medium"],
+                  ["low", "Low"],
+                  ["none", "None"],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={priorityFilter === value}
+                  onClick={() => {
+                    setPriorityFilter(value);
+                    setFilterOpen(false);
+                  }}
+                  className="w-full flex items-center justify-between px-3 py-1.5 text-left text-tasks-text hover:bg-tasks-card-hover cursor-pointer"
+                >
+                  <span>{label}</span>
+                  {priorityFilter === value && <Check size={14} className="text-tasks-accent" />}
+                </button>
+              ))}
+            </div>
+          </FloatingMenu>
         </div>
       </div>
 
-      {/* Heavy Workload Warning */}
-      {todayPlannedMinutes > 360 && filterTab === "today" && (
-        <div className="flex items-start gap-3 p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400 text-xs">
-          <Flame size={14} className="shrink-0 mt-0.5 text-amber-500" />
-          <div>
-            <p className="font-semibold text-amber-600 dark:text-amber-400 mb-0.5">
-              Heavy planned workload today
-            </p>
-            <p className="text-amber-700/80 dark:text-amber-300/80">
-              {formatHoursMinutes(todayPlannedMinutes)} planned. Guidance recommends focusing on 1–3
-              material priorities.
-            </p>
-          </div>
+      {/* Refresh Error (Board stays visible; non-blocking retry) */}
+      {isRefreshError && (
+        <div
+          role="alert"
+          className="mt-4 rounded-[10px] border border-tasks-late/40 bg-tasks-late/10 px-3.5 py-2 text-[13px] text-tasks-late flex items-center justify-between gap-2"
+        >
+          <span>Could not refresh tasks — showing last loaded list.</span>
+          <button
+            type="button"
+            onClick={() => void tasksQuery.refetch()}
+            className="inline-flex items-center gap-1 font-medium underline cursor-pointer shrink-0"
+          >
+            <RefreshCw size={13} />
+            <span>Retry</span>
+          </button>
         </div>
       )}
 
-      {/* 3. Active Session Live Banner */}
-      <ActiveSessionBanner
-        sessions={sessions}
-        tasks={tasks}
-        onSelectTask={(task) => setSelectedTask(task)}
-      />
+      {/* Main Content Area (lanes start ~y=175 on populated desktop) */}
+      <div className="mt-8 flex items-start gap-6 min-w-0">
+        <div className="min-w-0 flex-1 space-y-5">
+          {/* Active Session Banner */}
+          <ActiveSessionBanner
+            sessions={sessions}
+            tasks={tasks}
+            onSelectTask={openInspector}
+          />
 
-      {/* 4. Quick Add Task Bar */}
-      <TaskQuickAdd />
-
-      {/* 5. The 4 Non-Overlapping Views Navigation */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
-        <div className="bg-bg-secondary p-1 rounded-lg border border-border-subtle inline-flex items-center gap-1 overflow-x-auto max-w-full">
-          {/* VIEW 1: TODAY */}
-          <button
-            type="button"
-            onClick={() => setFilterTab("today")}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
-              filterTab === "today"
-                ? "bg-bg-card text-text-primary border border-border-subtle/60 shadow-2xs font-semibold"
-                : "text-text-muted hover:text-text-primary"
-            }`}
-          >
-            <Sparkles size={13} className={filterTab === "today" ? "text-amber-500" : "text-text-muted"} />
-            <span>Today</span>
-            <span className="text-[11px] font-mono opacity-80">({todayTodos.length})</span>
-          </button>
-
-          {/* VIEW 2: OVERDUE */}
-          <button
-            type="button"
-            onClick={() => setFilterTab("overdue")}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
-              filterTab === "overdue"
-                ? "bg-bg-card text-text-primary border border-border-subtle/60 shadow-2xs font-semibold"
-                : overdueTasks.length > 0
-                ? "text-amber-600 dark:text-amber-400 hover:text-amber-700 font-semibold"
-                : "text-text-muted hover:text-text-primary"
-            }`}
-          >
-            <Clock size={13} className={overdueTasks.length > 0 ? "text-amber-500" : "text-text-muted"} />
-            <span>Overdue</span>
-            <span
-              className={`text-[11px] font-mono px-1.5 py-0.2 rounded-full ${
-                overdueTasks.length > 0
-                  ? "bg-amber-500/20 text-amber-700 dark:text-amber-300 font-semibold"
-                  : "opacity-80"
-              }`}
-            >
-              {overdueTasks.length}
-            </span>
-          </button>
-
-          {/* VIEW 3: BACKLOG */}
-          <button
-            type="button"
-            onClick={() => setFilterTab("backlog")}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
-              filterTab === "backlog"
-                ? "bg-bg-card text-text-primary border border-border-subtle/60 shadow-2xs font-semibold"
-                : "text-text-muted hover:text-text-primary"
-            }`}
-          >
-            <Inbox size={13} className="shrink-0" />
-            <span>Backlog</span>
-            <span className="text-[11px] font-mono opacity-80">({backlogTotalCount})</span>
-          </button>
-
-          {/* VIEW 4: HISTORY / LOGBOOK */}
-          <button
-            type="button"
-            onClick={() => {
-              setVisibleHistoryDays(14);
-              setFilterTab("history");
-            }}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
-              filterTab === "history"
-                ? "bg-bg-card text-text-primary border border-border-subtle/60 shadow-2xs font-semibold"
-                : "text-text-muted hover:text-text-primary"
-            }`}
-          >
-            <History size={13} className="shrink-0" />
-            <span>History</span>
-          </button>
-        </div>
-
-        <span className="text-xs text-text-muted">
-          Click any task to inspect details & focus sessions
-        </span>
-      </div>
-
-      {/* 6. Main Task Views */}
-      {isLoadingTasks ? (
-        <div className="rounded-xl border border-border-subtle bg-bg-card p-12 text-center text-text-muted text-sm animate-pulse">
-          Loading tasks and focus records...
-        </div>
-      ) : (
-        <div className="space-y-6">
-          {/* ========================================================= */}
-          {/* VIEW 1: TODAY'S FOCUS */}
-          {/* ========================================================= */}
-          {filterTab === "today" && (
-            <>
-              {/* Overdue alert banner */}
-              {overdueTasks.length > 0 && (
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-700 dark:text-amber-300">
-                  <div className="flex items-center gap-2">
-                    <Clock size={14} className="text-amber-500 shrink-0" />
-                    <span>
-                      You have <strong>{overdueTasks.length} incomplete {overdueTasks.length === 1 ? "task" : "tasks"}</strong> from previous days.
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={handleRescheduleAllOverdue}
-                      className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-200 font-medium transition-colors cursor-pointer"
-                    >
-                      Reschedule all to Today
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFilterTab("overdue")}
-                      className="px-2.5 py-1 rounded border border-amber-500/30 hover:bg-amber-500/15 text-amber-800 dark:text-amber-200 font-medium transition-colors cursor-pointer"
-                    >
-                      View Overdue ({overdueTasks.length}) →
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {todayTasks.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-border-subtle bg-bg-card p-12 text-center space-y-3">
-                  <h3 className="text-base font-semibold text-text-primary">No tasks planned for today</h3>
-                  <p className="text-xs sm:text-sm text-text-muted max-w-sm mx-auto">
-                    Use the quick add bar above to plan today&apos;s intentions, or pull items from your Backlog or Overdue queues.
-                  </p>
-                  {overdueTasks.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setFilterTab("overdue")}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-bg-secondary border border-border-subtle hover:border-border-hover text-xs font-medium text-text-primary transition-colors cursor-pointer"
-                    >
-                      <Clock size={12} className="text-amber-500" />
-                      <span>Review {overdueTasks.length} Overdue Tasks</span>
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-6">
-                  {/* Today's Priorities */}
-                  {todayPriorities.length > 0 && (
-                    <Section>
-                      <div className="flex items-center justify-between mb-2.5">
-                        <div className="flex items-center gap-2">
-                          <Flame size={13} className="text-amber-500" />
-                          <SectionHeader
-                            title="Today's Priorities"
-                            description={`Top ${todayPriorities.length} material objectives for today`}
-                          />
-                        </div>
-                        <span className="text-xs font-mono text-text-muted">
-                          {todayPriorities.length} {todayPriorities.length === 1 ? "task" : "tasks"}
-                        </span>
-                      </div>
-
-                      <div className="rounded-xl border border-border-subtle bg-bg-card divide-y divide-border-subtle overflow-hidden">
-                        {todayPriorities.map((task) => (
-                          <TaskItem
-                            key={task.id}
-                            task={task}
-                            onSelect={(t) => setSelectedTask(t)}
-                            isPrioritySection
-                          />
-                        ))}
-                      </div>
-                    </Section>
-                  )}
-
-                  {/* Today's In Progress */}
-                  {todayInProgress.length > 0 && (
-                    <Section>
-                      <div className="flex items-center justify-between mb-2.5">
-                        <div className="flex items-center gap-2">
-                          <PlayCircle size={13} className="text-text-primary" />
-                          <SectionHeader
-                            title="In Progress"
-                            description="Tasks currently being executed today"
-                          />
-                        </div>
-                        <span className="text-xs font-mono text-text-primary">
-                          {todayInProgress.length} active
-                        </span>
-                      </div>
-
-                      <div className="rounded-xl border border-border-subtle bg-bg-card divide-y divide-border-subtle overflow-hidden">
-                        {todayInProgress.map((task) => (
-                          <TaskItem
-                            key={task.id}
-                            task={task}
-                            onSelect={(t) => setSelectedTask(t)}
-                          />
-                        ))}
-                      </div>
-                    </Section>
-                  )}
-
-                  {/* Today's Up Next */}
-                  {todayUpNext.length > 0 && (
-                    <Section>
-                      <div className="flex items-center justify-between mb-2.5">
-                        <div className="flex items-center gap-2">
-                          <ListTodo size={13} className="text-text-muted" />
-                          <SectionHeader
-                            title="Up Next Today"
-                            description="Remaining planned action items for today"
-                          />
-                        </div>
-                        <span className="text-xs font-mono text-text-muted">
-                          {todayUpNext.length} {todayUpNext.length === 1 ? "task" : "tasks"}
-                        </span>
-                      </div>
-
-                      <div className="rounded-xl border border-border-subtle bg-bg-card divide-y divide-border-subtle overflow-hidden">
-                        {todayUpNext.map((task) => (
-                          <TaskItem
-                            key={task.id}
-                            task={task}
-                            onSelect={(t) => setSelectedTask(t)}
-                          />
-                        ))}
-                      </div>
-                    </Section>
-                  )}
-
-                  {/* Today's Completed */}
-                  {todayCompleted.length > 0 && (
-                    <Section>
-                      <div
-                        className="flex items-center justify-between mb-2.5 cursor-pointer select-none"
-                        onClick={() => setShowCompleted(!showCompleted)}
-                      >
-                        <div className="flex items-center gap-2">
-                          <CheckCircle2 size={13} className="text-text-primary" />
-                          <SectionHeader
-                            title="Completed Today"
-                            description="Deliberate intentions achieved today"
-                          />
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-mono text-text-muted">
-                            {todayCompleted.length} done
-                          </span>
-                          <button
-                            type="button"
-                            className="text-xs text-text-muted hover:text-text-primary p-1 cursor-pointer"
-                          >
-                            {showCompleted ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                          </button>
-                        </div>
-                      </div>
-
-                      {showCompleted && (
-                        <div className="rounded-xl border border-border-subtle bg-bg-card divide-y divide-border-subtle overflow-hidden">
-                          {todayCompleted.map((task) => (
-                            <TaskItem
-                              key={task.id}
-                              task={task}
-                              onSelect={(t) => setSelectedTask(t)}
-                            />
-                          ))}
-                        </div>
-                      )}
-                    </Section>
-                  )}
-                </div>
-              )}
-            </>
+          {/* Header-triggered Inline Composer (for populated Board or History) */}
+          {headerComposerOpen && !isGenuineEmptyWorkspace && (
+            <div className="max-w-xl">
+              <TaskComposer
+                variant="inline"
+                autoFocus
+                inputRef={inlineComposerInputRef}
+                defaultScheduleMode={mainView === "list" && listScope === "today" ? "today" : "backlog"}
+                onCancel={() => setHeaderComposerOpen(false)}
+              />
+            </div>
           )}
 
-          {/* ========================================================= */}
-          {/* VIEW 2: OVERDUE */}
-          {/* ========================================================= */}
-          {filterTab === "overdue" && (
-            <Section>
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
-                <div>
-                  <h3 className="text-sm font-semibold text-text-primary flex items-center gap-2">
-                    <Clock size={15} className="text-amber-500" />
-                    <span>Overdue & Missed Tasks</span>
-                  </h3>
-                  <p className="text-xs text-text-muted mt-0.5">
-                    Incomplete tasks from previous days. They do not pollute Today unless you reschedule them.
-                  </p>
+          {isInitialLoading ? (
+            <div
+              role="status"
+              aria-label="Loading tasks"
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-5"
+            >
+              {[1, 2, 3, 4, 5].map((i) => (
+                <div key={i} className="space-y-3">
+                  <div className="h-5 w-24 rounded bg-tasks-card" />
+                  <div className="h-24 rounded-[10px] border border-tasks-edge bg-tasks-card" />
                 </div>
+              ))}
+            </div>
+          ) : isInitialError ? (
+            <div
+              role="alert"
+              className="max-w-md mx-auto mt-10 rounded-[12px] border border-tasks-edge bg-tasks-card p-6 text-center space-y-3"
+            >
+              <h2 className="text-[16px] font-semibold text-tasks-text">
+                Unable to load tasks
+              </h2>
+              <p className="text-[13px] text-tasks-muted">
+                {tasksQuery.error instanceof Error
+                  ? tasksQuery.error.message
+                  : "Check your connection or sign in, then try again."}
+              </p>
+              <button
+                type="button"
+                onClick={() => void tasksQuery.refetch()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-[13px] font-medium bg-tasks-btn text-tasks-btn-text hover:opacity-90 cursor-pointer"
+              >
+                <RefreshCw size={14} />
+                <span>Retry</span>
+              </button>
+            </div>
+          ) : hasActiveFilter && filteredTasks.length === 0 && tasks.length > 0 ? (
+            <div className="max-w-md mx-auto mt-10 rounded-[12px] border border-tasks-edge bg-tasks-card p-6 text-center space-y-3">
+              <h2 className="text-[16px] font-semibold text-tasks-text">
+                No matching tasks
+              </h2>
+              <p className="text-[13px] text-tasks-muted">
+                No tasks matched your current search or priority filter.
+              </p>
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-[13px] font-medium bg-tasks-btn text-tasks-btn-text hover:opacity-90 cursor-pointer"
+              >
+                Clear filters
+              </button>
+            </div>
+          ) : mainView === "board" ? (
+            <div className="space-y-12">
+              <TaskBoard
+                tasks={filteredTasks}
+                sessions={sessions}
+                targetDate={todayDate}
+                todayGoalIds={todayGoalIds}
+                selectedTaskId={activeSelectedTask?.id ?? null}
+                isWorkspaceEmpty={isGenuineEmptyWorkspace}
+                addingLane={addingBoardLane}
+                onStartAddForLane={(col) => {
+                  setHeaderComposerOpen(false);
+                  setAddingBoardLane(col);
+                }}
+                onCloseAddLane={() => setAddingBoardLane(null)}
+                onOpenTask={openInspector}
+                onToggleDone={handleToggleDone}
+                onStartFocus={handleStartFocus}
+                onOpenHistory={() => selectMainView("history")}
+              />
 
-                {overdueTasks.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleRescheduleAllOverdue}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-bg-secondary border border-border-subtle hover:border-border-hover text-xs font-medium text-text-primary transition-colors cursor-pointer shrink-0 self-start sm:self-auto"
-                  >
-                    <Calendar size={13} />
-                    <span>Reschedule All to Today</span>
-                  </button>
+              {isGenuineEmptyWorkspace && !addingBoardLane && (
+                <div className="pt-2">
+                  <TaskComposer
+                    variant="empty"
+                    defaultScheduleMode="today"
+                    defaultDurationMinutes={30}
+                    autoFocus
+                    inputRef={inlineComposerInputRef}
+                  />
+                </div>
+              )}
+            </div>
+          ) : mainView === "list" ? (
+            <div className="space-y-5">
+              {/* Smart-list scope pills + inline scoped effort summary */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <nav aria-label="List scopes" className="flex items-center gap-1.5 flex-wrap">
+                  {listScopeTabs.map((tab) => {
+                    const active = listScope === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setListScope(tab.id)}
+                        className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[13px] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tasks-accent ${
+                          active
+                            ? "bg-tasks-selected text-tasks-accent font-semibold"
+                            : "text-tasks-muted hover:text-tasks-text hover:bg-tasks-card"
+                        }`}
+                      >
+                        <span>{tab.label}</span>
+                        <span className="tabular-nums opacity-80">{tab.count}</span>
+                      </button>
+                    );
+                  })}
+                </nav>
+
+                {listScope === "today" && todayInlineSummary && (
+                  <span className="text-[12px] font-mono tabular-nums text-tasks-muted">
+                    {todayInlineSummary}
+                  </span>
                 )}
               </div>
 
-              {overdueTasks.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-border-subtle bg-bg-card p-12 text-center space-y-2">
-                  <div className="w-10 h-10 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto mb-2">
-                    <CheckCircle2 size={20} />
-                  </div>
-                  <h3 className="text-base font-semibold text-text-primary">No overdue tasks</h3>
-                  <p className="text-xs sm:text-sm text-text-muted max-w-sm mx-auto">
-                    All previous tasks have been completed or rescheduled. You are completely caught up!
+              {/* Reusable Inline Capture in List view */}
+              {!headerComposerOpen && (
+                <TaskComposer
+                  variant="inline"
+                  inputRef={inlineComposerInputRef}
+                  defaultScheduleMode={listScope === "today" ? "today" : "backlog"}
+                />
+              )}
+
+              {listScope === "today" ? (
+                todayTasks.length === 0 ? (
+                  <p className="py-8 text-center text-[13px] text-tasks-muted">
+                    No tasks scheduled or due for today.
                   </p>
+                ) : (
+                  <div className="space-y-6">
+                    {renderListGroup("In progress", inProgressTasks)}
+                    {renderListGroup("High priority", highPriorityTasks)}
+                    {renderListGroup("Other", otherTodayTasks)}
+
+                    {completedTodayTasks.length > 0 && (
+                      <section className="space-y-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowCompleted((v) => !v)}
+                          aria-expanded={showCompleted}
+                          className="w-full flex items-center justify-between px-1 py-1 text-[13px] font-semibold text-tasks-muted hover:text-tasks-text transition-colors cursor-pointer"
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            {showCompleted ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                            <span>Completed ({completedTodayTasks.length})</span>
+                          </span>
+                          <span className="text-[12px] font-normal">
+                            {showCompleted ? "Hide" : "Expand"}
+                          </span>
+                        </button>
+
+                        {showCompleted && (
+                          <div className="divide-y divide-tasks-divider rounded-[10px] border border-tasks-edge bg-tasks-card overflow-hidden">
+                            {completedTodayTasks.map((task) => (
+                              <TaskItem
+                                key={task.id}
+                                task={task}
+                                selected={activeSelectedTask?.id === task.id}
+                                onSelect={openInspector}
+                              />
+                            ))}
+                          </div>
+                        )}
+                      </section>
+                    )}
+                  </div>
+                )
+              ) : listScope === "overdue" ? (
+                <div className="space-y-3">
+                  {overdueTasks.length > 0 && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[13px] text-tasks-muted">
+                        Missed work from earlier days
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleRescheduleAllOverdue}
+                        className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-tasks-edge bg-tasks-card text-[12px] font-medium text-tasks-text hover:border-tasks-accent cursor-pointer"
+                      >
+                        <Calendar size={13} />
+                        <span>Move all to Today</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {overdueTasks.length === 0 ? (
+                    <p className="py-8 text-center text-[13px] text-tasks-muted">
+                      Nothing overdue.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-tasks-divider rounded-[10px] border border-tasks-edge bg-tasks-card overflow-hidden">
+                      {overdueTasks.map((task) => (
+                        <TaskItem
+                          key={task.id}
+                          task={task}
+                          selected={activeSelectedTask?.id === task.id}
+                          onSelect={openInspector}
+                          onRescheduleToday={handleRescheduleToToday}
+                        />
+                      ))}
+                    </div>
+                  )}
                 </div>
+              ) : listScope === "upcoming" ? (
+                upcomingTasks.length === 0 ? (
+                  <p className="py-8 text-center text-[13px] text-tasks-muted">
+                    No upcoming tasks scheduled ahead.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-tasks-divider rounded-[10px] border border-tasks-edge bg-tasks-card overflow-hidden">
+                    {upcomingTasks.map((task) => (
+                      <TaskItem
+                        key={task.id}
+                        task={task}
+                        selected={activeSelectedTask?.id === task.id}
+                        onSelect={openInspector}
+                        onRescheduleToday={handleRescheduleToToday}
+                      />
+                    ))}
+                  </div>
+                )
+              ) : backlogTasks.length === 0 ? (
+                <p className="py-8 text-center text-[13px] text-tasks-muted">
+                  Backlog is empty — all open tasks have a date.
+                </p>
               ) : (
-                <div className="rounded-xl border border-border-subtle bg-bg-card divide-y divide-border-subtle overflow-hidden">
-                  {overdueTasks.map((task) => (
+                <div className="divide-y divide-tasks-divider rounded-[10px] border border-tasks-edge bg-tasks-card overflow-hidden">
+                  {backlogTasks.map((task) => (
                     <TaskItem
                       key={task.id}
                       task={task}
-                      onSelect={(t) => setSelectedTask(t)}
+                      selected={activeSelectedTask?.id === task.id}
+                      onSelect={openInspector}
                       onRescheduleToday={handleRescheduleToToday}
                     />
                   ))}
                 </div>
               )}
-            </Section>
-          )}
-
-          {/* ========================================================= */}
-          {/* VIEW 3: UPCOMING + BACKLOG (split, Todoist/Linear semantics) */}
-          {/* ========================================================= */}
-          {filterTab === "backlog" && (
-            <Section>
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
-                <div>
-                  <h3 className="text-sm font-semibold text-text-primary flex items-center gap-2">
-                    <Inbox size={15} className="text-text-primary" />
-                    <span>Upcoming & Backlog</span>
-                  </h3>
-                  <p className="text-xs text-text-muted mt-0.5">
-                    Upcoming: scheduled or due on a future day (auto-promotes to Today on that day).
-                    Backlog: unscheduled ideas with no date.
-                  </p>
-                </div>
-
-                <span className="text-xs font-mono text-text-muted shrink-0 self-start sm:self-auto">
-                  {backlogTotalCount} {backlogTotalCount === 1 ? "task" : "tasks"} · {upcomingTasks.length} upcoming · {backlogTasks.length} unscheduled
-                </span>
-              </div>
-
-              {backlogTotalCount === 0 ? (
-                <div className="rounded-xl border border-dashed border-border-subtle bg-bg-card p-12 text-center space-y-2">
-                  <h3 className="text-base font-semibold text-text-primary">Backlog is empty</h3>
-                  <p className="text-xs sm:text-sm text-text-muted max-w-sm mx-auto">
-                    All active tasks are currently scheduled for today or completed. Use Quick Add above to add future intentions.
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-6">
-                  {/* Upcoming: future-dated, sorted ascending */}
-                  <div>
-                    <div className="flex items-center gap-2 mb-2.5">
-                      <Calendar size={13} className="text-text-primary" />
-                      <span className="text-xs font-semibold text-text-primary">
-                        Upcoming — scheduled for a future day
-                      </span>
-                      <span className="text-xs font-mono text-text-muted">
-                        ({upcomingTasks.length})
-                      </span>
-                    </div>
-                    {upcomingTasks.length === 0 ? (
-                      <p className="text-xs text-text-muted px-1">
-                        No future-scheduled tasks. Set a Custom Date in Quick Add to park work for Sep 28 / Sep 30 here.
-                      </p>
-                    ) : (
-                      <div className="rounded-xl border border-border-subtle bg-bg-card divide-y divide-border-subtle overflow-hidden">
-                        {upcomingTasks.map((task) => (
-                          <TaskItem
-                            key={task.id}
-                            task={task}
-                            onSelect={(t) => setSelectedTask(t)}
-                            onRescheduleToday={handleRescheduleToToday}
-                          />
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Backlog: genuinely unscheduled */}
-                  <div>
-                    <div className="flex items-center gap-2 mb-2.5">
-                      <Inbox size={13} className="text-text-muted" />
-                      <span className="text-xs font-semibold text-text-primary">
-                        Backlog — unscheduled ideas
-                      </span>
-                      <span className="text-xs font-mono text-text-muted">
-                        ({backlogTasks.length})
-                      </span>
-                    </div>
-                    {backlogTasks.length === 0 ? (
-                      <p className="text-xs text-text-muted px-1">
-                        No unscheduled ideas. Everything pending has a date.
-                      </p>
-                    ) : (
-                      <div className="rounded-xl border border-border-subtle bg-bg-card divide-y divide-border-subtle overflow-hidden">
-                        {backlogTasks.map((task) => (
-                          <TaskItem
-                            key={task.id}
-                            task={task}
-                            onSelect={(t) => setSelectedTask(t)}
-                            onRescheduleToday={handleRescheduleToToday}
-                          />
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-            </Section>
-          )}
-
-          {/* ========================================================= */}
-          {/* VIEW 4: HISTORY / LOGBOOK */}
-          {/* ========================================================= */}
-          {filterTab === "history" && (
-            <Section>
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-                <div>
-                  <h3 className="text-sm font-semibold text-text-primary flex items-center gap-2">
-                    <History size={15} className="text-text-primary" />
-                    <span>Task History & Daily Logbook</span>
-                  </h3>
-                  <p className="text-xs text-text-muted mt-0.5">
-                    Chronological daily records of intentions, completions, and missed tasks
-                  </p>
-                </div>
-
-                {/* Sub-filter pills */}
-                <div className="flex items-center gap-1 bg-bg-secondary p-1 rounded-lg border border-border-subtle self-start sm:self-auto">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setVisibleHistoryDays(14);
-                      setHistoryFilter("all");
-                    }}
-                    className={`px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer ${
-                      historyFilter === "all"
-                        ? "bg-bg-card text-text-primary shadow-2xs"
-                        : "text-text-muted hover:text-text-primary"
-                    }`}
-                  >
-                    All ({historyTotalTasksCount})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setVisibleHistoryDays(14);
-                      setHistoryFilter("completed");
-                    }}
-                    className={`px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer ${
-                      historyFilter === "completed"
-                        ? "bg-bg-card text-text-primary shadow-2xs"
-                        : "text-text-muted hover:text-text-primary"
-                    }`}
-                  >
-                    Completed ({historyCompletedTasksCount})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setVisibleHistoryDays(14);
-                      setHistoryFilter("missed");
-                    }}
-                    className={`px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer ${
-                      historyFilter === "missed"
-                        ? "bg-bg-card text-text-primary shadow-2xs"
-                        : "text-text-muted hover:text-text-primary"
-                    }`}
-                  >
-                    Missed ({historyMissedTasksCount})
-                  </button>
+            </div>
+          ) : (
+            /* History Logbook View */
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[13px] text-tasks-muted">
+                  Chronological record of planned work, completions, and missed days.
+                </p>
+                <div className="inline-flex items-center gap-1 rounded-lg border border-tasks-edge bg-tasks-card p-1 text-[12px]">
+                  {(
+                    [
+                      ["all", "All", historyTotalCount],
+                      ["completed", "Completed", historyCompletedCount],
+                      ["missed", "Missed", historyMissedCount],
+                    ] as const
+                  ).map(([id, label, count]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => {
+                        setVisibleHistoryDays(14);
+                        setHistoryFilter(id);
+                      }}
+                      className={`h-7 px-2.5 rounded-md font-medium transition-colors cursor-pointer ${
+                        historyFilter === id
+                          ? "bg-tasks-selected text-tasks-accent"
+                          : "text-tasks-muted hover:text-tasks-text"
+                      }`}
+                    >
+                      {label} <span className="tabular-nums opacity-80">{count}</span>
+                    </button>
+                  ))}
                 </div>
               </div>
 
               {historyGroups.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-border-subtle bg-bg-card p-12 text-center space-y-2">
-                  <h3 className="text-base font-semibold text-text-primary">No history records found</h3>
-                  <p className="text-xs sm:text-sm text-text-muted max-w-sm mx-auto">
-                    {historyFilter !== "all"
-                      ? `No ${historyFilter} tasks found in your history.`
-                      : "Create and execute tasks to populate your daily logbook."}
-                  </p>
-                </div>
+                <p className="py-8 text-center text-[13px] text-tasks-muted">
+                  No history records found.
+                </p>
               ) : (
                 <div className="space-y-5">
-                  {visibleHistoryGroups.map((group) => {
-                    const completionRate =
-                      group.totalCount > 0
-                        ? Math.round((group.completedCount / group.totalCount) * 100)
-                        : 0;
-
-                    return (
-                      <div
-                        key={group.date}
-                        className="rounded-xl border border-border-subtle bg-bg-card overflow-hidden shadow-2xs"
-                      >
-                        {/* Day Group Header */}
-                        <div className="px-5 py-3 bg-bg-secondary/40 border-b border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <Calendar size={13} className="text-text-muted shrink-0" />
-                            <span className="text-xs font-semibold text-text-primary" suppressHydrationWarning>
-                              {group.label}
+                  {visibleHistoryGroups.map((group) => (
+                    <section key={group.date} className="space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[13px]">
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-tasks-text" suppressHydrationWarning>
+                            {group.label}
+                          </span>
+                          {group.isToday && (
+                            <span className="px-1.5 py-0.5 rounded text-[11px] font-medium bg-tasks-selected text-tasks-accent">
+                              Current
                             </span>
-                            {group.isToday && (
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-text-primary text-bg-default uppercase tracking-wider">
-                                Current
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="flex items-center gap-3 text-xs">
-                            {group.actualMins > 0 && (
-                              <span className="text-text-muted font-mono flex items-center gap-1">
-                                <Clock size={11} />
-                                {formatHoursMinutes(group.actualMins)} recorded
-                              </span>
-                            )}
-                            <span
-                              className={`font-mono text-xs px-2 py-0.5 rounded border ${
-                                completionRate === 100
-                                  ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-400"
-                                  : completionRate > 0
-                                  ? "bg-amber-500/10 border-amber-500/20 text-amber-600 dark:text-amber-400"
-                                  : "bg-bg-secondary border-border-subtle text-text-muted"
-                              }`}
-                            >
-                              {group.completedCount} / {group.totalCount} completed ({completionRate}%)
-                            </span>
-                          </div>
+                          )}
                         </div>
-
-                        {/* Day Tasks List */}
-                        <div className="divide-y divide-border-subtle">
-                          {group.tasks.map((task) => (
-                            <TaskItem
-                              key={task.id}
-                              task={task}
-                              onSelect={(t) => setSelectedTask(t)}
-                              onRescheduleToday={
-                                group.isPast ? handleRescheduleToToday : undefined
-                              }
-                            />
-                          ))}
+                        <div className="flex items-center gap-3 font-mono tabular-nums text-[12px] text-tasks-muted">
+                          {group.actualMins > 0 && (
+                            <span className="inline-flex items-center gap-1">
+                              <Clock size={12} />
+                              {formatHoursMinutes(group.actualMins)} focused
+                            </span>
+                          )}
+                          <span>
+                            {group.completedCount}/{group.totalCount} done
+                          </span>
                         </div>
                       </div>
-                    );
-                  })}
+
+                      <div className="divide-y divide-tasks-divider rounded-[10px] border border-tasks-edge bg-tasks-card overflow-hidden">
+                        {group.tasks.map((task) => (
+                          <TaskItem
+                            key={task.id}
+                            task={task}
+                            selected={activeSelectedTask?.id === task.id}
+                            onSelect={openInspector}
+                            onRescheduleToday={
+                              group.isPast ? handleRescheduleToToday : undefined
+                            }
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  ))}
+
                   {historyGroups.length > visibleHistoryDays && (
-                    <div className="flex justify-center pt-1">
+                    <div className="flex justify-center pt-2">
                       <button
                         type="button"
-                        onClick={() =>
-                          setVisibleHistoryDays((n) => n + 14)
-                        }
-                        className="px-4 py-2 rounded-lg bg-bg-secondary border border-border-subtle hover:border-border-hover text-xs font-medium text-text-primary transition-colors cursor-pointer"
+                        onClick={() => setVisibleHistoryDays((n) => n + 14)}
+                        className="h-9 px-4 rounded-lg border border-tasks-edge bg-tasks-card text-[13px] font-medium text-tasks-text hover:border-tasks-accent cursor-pointer"
                       >
                         Show Earlier Days ({historyGroups.length - visibleHistoryDays} remaining)
                       </button>
@@ -895,16 +907,30 @@ export function TaskPageClient() {
                   )}
                 </div>
               )}
-            </Section>
+            </div>
           )}
         </div>
-      )}
 
-      {/* 7. Task Detail Drawer */}
-      <TaskDetailDrawer
-        task={activeSelectedTask}
-        onClose={() => setSelectedTask(null)}
-      />
-    </PageContainer>
+        {/* Desktop Inline Task Inspector (380px) for List/History ONLY on selection */}
+        {isXlDesktop && mainView !== "board" && activeSelectedTask && (
+          <div className="w-[380px] shrink-0 sticky top-4 max-h-[calc(100vh-3rem)] overflow-hidden rounded-[10px] border border-tasks-edge shadow-[var(--tasks-card-shadow)]">
+            <TaskDetailDrawer
+              mode="inline"
+              task={activeSelectedTask}
+              onClose={closeInspector}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Sleek slide-over corner inspector on Board view or < xl viewports */}
+      {(!isXlDesktop || mainView === "board") && (
+        <TaskDetailDrawer
+          mode="overlay"
+          task={activeSelectedTask}
+          onClose={closeInspector}
+        />
+      )}
+    </div>
   );
 }

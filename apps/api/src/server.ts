@@ -39,7 +39,7 @@ async function bootstrap() {
 }
 
 bootstrap().catch((err) => {
-  console.error("[FATAL] DuckDB analytical projection startup synchronization failed. HTTP server startup aborted:", err);
+  console.error("[FATAL] API server startup failed:", err);
   process.exit(1);
 });
 

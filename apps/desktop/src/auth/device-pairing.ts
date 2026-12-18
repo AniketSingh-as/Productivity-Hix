@@ -61,8 +61,8 @@ export class DevicePairingManager {
     return this.credentials?.deviceToken;
   }
 
-  async pairDevice(clientName = "ProductiveHix Desktop Bridge"): Promise<DeviceCredentials> {
-    if (this.isPaired() && this.credentials) {
+  async pairDevice(clientName = "ProductiveHix Desktop Bridge", force = false): Promise<DeviceCredentials> {
+    if (!force && this.isPaired() && this.credentials) {
       return this.credentials;
     }
 

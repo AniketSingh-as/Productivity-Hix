@@ -38,6 +38,7 @@ export const errorHandler: ErrorRequestHandler = (error, request, response, next
     .status(statusCode)
     .json({
       error: statusCode < 500 || statusCode === 503 ? error.message : "Internal server error",
+      ...(error?.details && typeof error.details === "object" ? error.details : {}),
       requestId: request.requestId,
     });
 };

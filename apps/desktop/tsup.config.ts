@@ -9,6 +9,7 @@ export default defineConfig((options: Options) => ({
   sourcemap: true,
   dts: false,
   noExternal: [
+    "@repo/activitywatch",
     "@repo/telemetry",
     "@repo/types",
     "@repo/validation",

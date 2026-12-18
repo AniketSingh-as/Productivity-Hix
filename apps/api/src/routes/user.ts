@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type RequestHandler } from "express";
 import { userPreferencesUpdateSchema } from "@repo/validation";
 import { requireAuth, userIdFrom } from "../middleware/auth";
 import { wsManager } from "../services/websocket/server";
@@ -20,7 +20,7 @@ userRouter.get("/preferences", async (request, response, next) => {
   }
 });
 
-const updateHandler = async (request: any, response: any, next: any) => {
+const updateHandler: RequestHandler = async (request, response, next) => {
   try {
     const userId = userIdFrom(request);
     const patch = userPreferencesUpdateSchema.parse(request.body);
@@ -38,4 +38,3 @@ const updateHandler = async (request: any, response: any, next: any) => {
 userRouter.patch("/preferences", updateHandler);
 userRouter.post("/preferences", updateHandler);
 userRouter.put("/preferences", updateHandler);
-

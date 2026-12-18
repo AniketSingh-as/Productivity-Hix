@@ -7,21 +7,22 @@ const event = (
   watcher: NormalizedActivityEvent["watcher"],
   duration: number,
   data: Record<string, unknown> = {},
+  timestamp = "2026-01-01T08:00:00.000Z",
 ): NormalizedActivityEvent => ({
-  externalId: `${watcher}-${duration}`,
+  externalId: `${watcher}-${duration}-${timestamp}`,
   bucketId: watcher,
   source: watcher === "web" ? "browser" : "desktop",
   watcher,
-  timestamp: "2026-01-01T08:00:00.000Z",
+  timestamp,
   duration,
   data,
 });
 
-test("summarizes active, idle, browser, and coding time", () => {
+test("summarizes sequential active, idle, browser, and coding time", () => {
   const summary = summarizeActivity([
-    event("window", 120, { app: "Code" }),
-    event("web", 80, { title: "Docs" }),
-    event("afk", 30, { status: "afk" }),
+    event("window", 120, { app: "Code" }, "2026-01-01T08:00:00.000Z"),
+    event("web", 80, { title: "Docs" }, "2026-01-01T08:02:00.000Z"),
+    event("afk", 30, { status: "afk" }, "2026-01-01T08:04:00.000Z"),
   ]);
   assert.deepEqual(summary, {
     activeTime: 200,

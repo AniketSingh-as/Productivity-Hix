@@ -1,360 +1,342 @@
 "use client";
 
-import React from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
-import {
-  Activity,
-  Target,
-  CheckCircle2,
-  ArrowRight,
-  Sparkles,
-  Monitor,
-  Globe,
-  Play,
-} from "lucide-react";
-import { PageContainer, PageHeader } from "@shared/components/layout";
 import { useQuery } from "@tanstack/react-query";
-import { resolveProductiveDay } from "@repo/types";
+import { CheckSquare, Clock, Monitor } from "lucide-react";
+import type { Task } from "@repo/types";
+import { PageContainer } from "@shared/components/layout";
 import {
-  isActionableTask,
-  isOverdueTask,
-  isTodayTask,
-  resolveTargetDate,
   taskQueries,
+  useCreateTaskMutation,
+  useUpdateTaskMutation,
 } from "@features/tasks";
-import { planQueries } from "@features/today";
-import { sessionQueries } from "@features/sessions";
-import { useLiveTelemetry } from "@features/timeline";
-import { useActivitySummary, useDailyAnalytics } from "../api/queries";
+import {
+  buildTodayWorklist,
+  planQueries,
+  selectActionableWorkQueue,
+} from "@features/today";
+import { useActiveFocusSession } from "@features/sessions";
+import { useUserPreferences } from "@features/settings";
+import {
+  useDashboardActivitySummary,
+  useLearningAssessments,
+  useRecentActivity,
+} from "../api/queries";
+import {
+  countDueReviewQuestions,
+  formatClockHHMM,
+  formatProductiveHeadingDate,
+  summarizeOpenEstimates,
+} from "../lib/home-metrics";
+import { useProductiveDayClock } from "../lib/use-productive-day-clock";
+import { DashboardLeadZone } from "./dashboard-lead-zone";
+import { DashboardAlsoPlannedSection } from "./dashboard-capture-list";
+import { DashboardActivityRail } from "./dashboard-activity-rail";
+
+const ONBOARDING_OPTIONS = [
+  {
+    icon: CheckSquare,
+    title: "Plan manually",
+    description: "Add tasks and use timers whenever you like.",
+    href: "/tasks",
+    cta: "Open Tasks",
+  },
+  {
+    icon: Monitor,
+    title: "Record computer activity",
+    description: "Review collection settings before you connect a device.",
+    href: "/devices",
+    cta: "View devices",
+  },
+  {
+    icon: Clock,
+    title: "Set your day start",
+    description: "Keep late-night work together on the same day.",
+    href: "/settings",
+    cta: "Open Settings",
+  },
+] as const;
 
 export function DashboardView() {
+  const preferencesQuery = useUserPreferences();
+  const clock = useProductiveDayClock(preferencesQuery.data);
+
+  const focus = useActiveFocusSession();
   const tasksQuery = useQuery(taskQueries.list());
-  const activityQuery = useActivitySummary();
-  const analyticsQuery = useDailyAnalytics();
-  const planQuery = useQuery(planQueries.today());
-  const sessionsQuery = useQuery(sessionQueries.list());
-  const telemetry = useLiveTelemetry();
-
-  const tasks = tasksQuery.data ?? [];
-  const completedTasks = tasks.filter((t) => t.status === "done");
-  const activity = activityQuery.data;
-  const plan = planQuery.data;
-  const goals = plan?.goals ?? [];
-  const primaryGoal = goals[0];
-
-  // Same scope rules as Today/Tasks: a task belongs to today via active
-  // session, today's goals, productive date, or due date.
-  const localTodayDate = resolveProductiveDay(new Date());
-  const targetDate = resolveTargetDate(plan?.date, localTodayDate);
-  const todayGoalIds = new Set((plan?.goals ?? []).map((g) => g.id));
-  const todayTasks = tasks.filter(
-    (t) => isActionableTask(t) && isTodayTask(t, targetDate, todayGoalIds)
+  const planQuery = useQuery(
+    planQueries.today(clock.targetDate, {
+      timezone: clock.timezone,
+      boundary: clock.boundary,
+    }),
   );
-  const overdueTasks = tasks.filter((t) => isOverdueTask(t, targetDate, todayGoalIds));
-  const goalLinkedTasks = tasks.filter((t) => t.goalId != null);
-  const goalLinkedDone = goalLinkedTasks.filter((t) => t.status === "done");
-  const sessions = sessionsQuery.data ?? [];
-  const activeSession = sessions.find((s) => !s.endedAt);
-  const activeTask = activeSession?.taskId
-    ? tasks.find((t) => t.id === activeSession.taskId)
-    : null;
-
-  // Real observed active minutes from telemetry
-  const totalActiveMinutes = activity?.activeTime != null
-    ? Math.round(activity.activeTime / 60)
-    : null;
-  const activeDisplay =
-    totalActiveMinutes !== null && totalActiveMinutes > 0
-      ? totalActiveMinutes >= 60
-        ? `${Math.floor(totalActiveMinutes / 60)}h ${totalActiveMinutes % 60}m`
-        : `${totalActiveMinutes}m`
-      : totalActiveMinutes === 0
-      ? "0m"
-      : "—";
-
-  const sessionCount =
-    analyticsQuery.data?.activity?.sessions ?? activity?.sessions ?? 0;
-
-  const now = new Date();
-  const dateStr = now.toLocaleDateString("en-US", {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
+  const summaryQuery = useDashboardActivitySummary({
+    date: clock.targetDate,
+    timezone: clock.timezone,
+    boundary: clock.boundary,
+    from: clock.fromIso,
+    to: clock.toIso,
   });
+  const recentQuery = useRecentActivity(3);
+  const assessmentsQuery = useLearningAssessments();
+
+  const createTaskMutation = useCreateTaskMutation();
+  const updateTaskMutation = useUpdateTaskMutation();
+  const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null);
+
+  const tasks = useMemo(() => tasksQuery.data ?? [], [tasksQuery.data]);
+  const tasksResolved = tasksQuery.data !== undefined;
+  const planResolved = planQuery.data !== undefined;
+
+  const worklist = useMemo(
+    () =>
+      buildTodayWorklist({
+        targetDate: clock.targetDate,
+        dayOptions: clock.dayOptions,
+        plan: planQuery.data,
+        tasks: tasksQuery.data,
+        sessions: undefined,
+        activeSession: focus.session,
+      }),
+    [
+      clock.targetDate,
+      clock.dayOptions,
+      planQuery.data,
+      tasksQuery.data,
+      focus.session,
+    ],
+  );
+
+  const queue = useMemo(() => selectActionableWorkQueue(worklist), [worklist]);
+
+  const linkedTask = useMemo(() => {
+    const taskId = focus.session?.taskId;
+    if (!taskId) return null;
+    return tasks.find((t) => t.id === taskId) ?? null;
+  }, [focus.session?.taskId, tasks]);
+
+  const openEstimateSummary = useMemo(
+    () => summarizeOpenEstimates(queue.ordered.map((item) => item.task)),
+    [queue.ordered],
+  );
+
+  const dueReviewQuestionCount = useMemo(
+    () => countDueReviewQuestions(assessmentsQuery.data, clock.now.getTime()),
+    [assessmentsQuery.data, clock.now],
+  );
+
+  const hasAnyTaskEver = tasksResolved && tasks.length > 0;
+  const hasDevicesOrObservations =
+    (recentQuery.data?.items.length ?? 0) > 0 ||
+    (recentQuery.data?.desktopDeviceCount ?? 0) > 0 ||
+    (recentQuery.data?.browserInstallationCount ?? 0) > 0 ||
+    (summaryQuery.data?.activeTime ?? 0) > 0;
+
+  const isFirstUse =
+    focus.status === "idle" &&
+    tasksResolved &&
+    planResolved &&
+    !tasksQuery.isError &&
+    !planQuery.isError &&
+    !hasAnyTaskEver &&
+    queue.completedTodayCount === 0 &&
+    !hasDevicesOrObservations;
+
+  const isNoPlanReturning =
+    focus.status === "idle" &&
+    tasksResolved &&
+    planResolved &&
+    !queue.leading &&
+    queue.completedTodayCount === 0 &&
+    !isFirstUse;
+
+  // During active session or normal return, show Also planned + Recent activity split;
+  // unless we have a confirmed session on top of zero open tasks and still want capture/activity accessible.
+  const showStandardSplit = !isFirstUse && !isNoPlanReturning;
+
+  const handleCompleteTask = async (task: Task) => {
+    if (updatingTaskId) return;
+    setUpdatingTaskId(task.id);
+    try {
+      await updateTaskMutation.mutateAsync({
+        id: task.id,
+        input: { status: "done" },
+      });
+    } finally {
+      setUpdatingTaskId(null);
+    }
+  };
+
+  const handleCreateTask = (input: { title: string; productiveDate: string }) => {
+    return createTaskMutation.mutateAsync({
+      title: input.title,
+      productiveDate: input.productiveDate,
+    });
+  };
+
+  const fullDateLabel = formatProductiveHeadingDate(clock.targetDate, false);
+  const compactDateLabel = formatProductiveHeadingDate(clock.targetDate, true);
+  const lastConfirmedTime = recentQuery.data?.lastConfirmedAt
+    ? formatClockHHMM(recentQuery.data.lastConfirmedAt, clock.timezone)
+    : null;
 
   return (
-    <PageContainer>
-      {/* 1. Header with Calm Date Context & Direct Action */}
-      <PageHeader
-        title="Home"
-        subtitle="Daily overview — aligning deliberate intention with observed activity"
-        dateContext={dateStr}
-        breadcrumbs={[{ label: "Home" }]}
-        actions={
-          <Link
-            href="/today"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-text-primary text-bg-default hover:opacity-90 transition-opacity cursor-pointer shadow-xs"
-          >
-            <span>Open Today</span>
-            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-          </Link>
-        }
+    <PageContainer maxWidth="content" className="space-y-0">
+      {/* Header: One Home heading, plain productive date, Open Today link */}
+      <header className="flex items-baseline justify-between gap-4 pb-4 border-b border-border-subtle">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 min-w-0">
+          <h1 className="text-[28px] leading-[1.2] font-semibold tracking-tight text-text-primary">
+            Home
+          </h1>
+          <span className="hidden sm:inline text-[14px] text-text-secondary">
+            {fullDateLabel}
+          </span>
+          <span className="sm:hidden text-[13px] text-text-secondary">
+            {compactDateLabel}
+          </span>
+        </div>
+
+        <Link
+          href="/today"
+          className="hidden sm:inline-flex items-center gap-1.5 text-[14px] font-medium text-[var(--accent-default)] hover:underline shrink-0"
+        >
+          <span>Open Today</span>
+          <span aria-hidden="true">→</span>
+        </Link>
+      </header>
+
+      {/* Zone 1: Authoritative Leading Item */}
+      <DashboardLeadZone
+        focus={focus}
+        linkedTask={linkedTask}
+        leadingItem={queue.leading}
+        openEstimateSummary={openEstimateSummary}
+        completedTodayCount={queue.completedTodayCount}
+        targetDate={clock.targetDate}
+        tasksResolved={tasksResolved}
+        tasksError={tasksQuery.isError}
+        planResolved={planResolved}
+        planError={planQuery.isError}
+        isFirstUse={isFirstUse}
+        isCreatingTask={createTaskMutation.isPending}
+        onRetryTasks={() => void tasksQuery.refetch()}
+        onRetryPlan={() => void planQuery.refetch()}
+        onCreateTask={handleCreateTask}
       />
 
-      {/* 2. COMMAND CENTER ANCHOR: Today's Primary Intention & Live Execution State */}
-      <div className="rounded-xl border border-border-subtle bg-bg-card p-6">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
-          {/* Left Column (7 cols): What matters about my current day? */}
-          <div className="lg:col-span-7 space-y-3">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-medium text-text-muted">
-                Today's Primary Objective
-              </span>
-              {primaryGoal && (
-                <span className="text-xs font-mono font-medium px-1.5 py-0.5 rounded bg-bg-secondary text-text-secondary border border-border-subtle">
-                  Goal 1 of {goals.length}
+      {/* Zone 2: Horizontal Divider + Mode-Appropriate Split */}
+      <div className="border-t border-border-subtle">
+        {isFirstUse ? (
+          <section aria-labelledby="home-onboarding-heading" className="pt-6 space-y-2">
+            <h2
+              id="home-onboarding-heading"
+              className="text-[18px] font-semibold tracking-tight text-text-primary pb-2"
+            >
+              Choose how you use ProductiveHix
+            </h2>
+            <div className="divide-y divide-border-subtle border-t border-border-subtle">
+              {ONBOARDING_OPTIONS.map((opt) => {
+                const Icon = opt.icon;
+                return (
+                  <div
+                    key={opt.href}
+                    className="py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+                  >
+                    <div className="flex items-start gap-3 min-w-0">
+                      <Icon
+                        className="w-4 h-4 text-text-secondary mt-0.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="text-[14px] font-semibold text-text-primary">
+                          {opt.title}
+                        </div>
+                        <p className="text-[13px] text-text-secondary">
+                          {opt.description}
+                        </p>
+                      </div>
+                    </div>
+                    <Link
+                      href={opt.href}
+                      className="text-[13px] font-medium text-[var(--accent-default)] hover:underline shrink-0 self-start sm:self-center"
+                    >
+                      {opt.cta}
+                    </Link>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        ) : showStandardSplit ? (
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.27fr)_minmax(0,1fr)] gap-8 pt-6">
+            <DashboardAlsoPlannedSection
+              tasks={queue.alsoPlanned}
+              targetDate={clock.targetDate}
+              isCreating={createTaskMutation.isPending}
+              updatingTaskId={updatingTaskId}
+              tasksError={tasksQuery.isError}
+              onRetryTasks={() => void tasksQuery.refetch()}
+              onCompleteTask={handleCompleteTask}
+              onCreateTask={handleCreateTask}
+            />
+
+            <div className="lg:border-l lg:border-border-subtle lg:pl-8">
+              <DashboardActivityRail
+                recentData={recentQuery.data}
+                recentLoading={recentQuery.isLoading}
+                recentError={recentQuery.isError}
+                summaryData={summaryQuery.data}
+                summaryLoading={summaryQuery.isLoading}
+                summaryError={summaryQuery.isError}
+                timezone={clock.timezone}
+                variant="rail"
+                onRetryRecent={() => void recentQuery.refetch()}
+                onRetrySummary={() => void summaryQuery.refetch()}
+              />
+            </div>
+          </div>
+        ) : (
+          <DashboardActivityRail
+            recentData={recentQuery.data}
+            recentLoading={recentQuery.isLoading}
+            recentError={recentQuery.isError}
+            summaryData={summaryQuery.data}
+            summaryLoading={summaryQuery.isLoading}
+            summaryError={summaryQuery.isError}
+            timezone={clock.timezone}
+            variant="no-plan-split"
+            onRetryRecent={() => void recentQuery.refetch()}
+            onRetrySummary={() => void summaryQuery.refetch()}
+          />
+        )}
+      </div>
+
+      {/* Footer Strip: Due individual questions + confirmed activity time */}
+      {!isFirstUse && (dueReviewQuestionCount > 0 || lastConfirmedTime) && (
+        <footer className="mt-8 pt-4 border-t border-border-subtle flex flex-wrap items-center justify-between gap-3 text-[13px] text-text-secondary">
+          <div>
+            {dueReviewQuestionCount > 0 && (
+              <div className="flex items-center gap-3">
+                <span>
+                  {dueReviewQuestionCount}{" "}
+                  {dueReviewQuestionCount === 1 ? "review question" : "review questions"} due
                 </span>
-              )}
+                <Link
+                  href="/review"
+                  className="font-medium text-[var(--accent-default)] hover:underline"
+                >
+                  Start review
+                </Link>
+              </div>
+            )}
+          </div>
+          {lastConfirmedTime && (
+            <div className="tabular-nums">
+              Activity updated at {lastConfirmedTime}
             </div>
-
-            {primaryGoal ? (
-              <div className="space-y-2">
-                <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-text-primary leading-tight">
-                  {primaryGoal.title}
-                </h2>
-                <div className="flex flex-wrap items-center gap-3 text-xs text-text-secondary">
-                  <span>
-                    Tasks supporting:{" "}
-                    <strong className="text-text-primary font-medium">
-                      {goalLinkedDone.length} of {goalLinkedTasks.length} done
-                    </strong>
-                  </span>
-                  {overdueTasks.length > 0 && (
-                    <>
-                      <span className="text-border-subtle">•</span>
-                      <Link
-                        href="/tasks"
-                        className="text-amber-600 dark:text-amber-400 hover:text-amber-700 font-medium inline-flex items-center gap-1 transition-colors cursor-pointer"
-                      >
-                        <span>
-                          {overdueTasks.length} overdue from previous days
-                        </span>
-                        <ArrowRight size={12} />
-                      </Link>
-                    </>
-                  )}
-                  <span className="text-border-subtle">•</span>
-                  <Link
-                    href="/today"
-                    className="text-text-primary hover:text-text-secondary font-medium inline-flex items-center gap-1 transition-colors cursor-pointer"
-                  >
-                    <span>Manage in Today</span>
-                    <ArrowRight size={12} />
-                  </Link>
-                </div>
-              </div>
-            ) : todayTasks.length > 0 ? (
-              <div className="space-y-2">
-                <h2 className="text-xl font-semibold tracking-tight text-text-primary">
-                  No daily goals set
-                </h2>
-                <p className="text-xs sm:text-sm text-text-secondary leading-relaxed max-w-lg">
-                  {todayTasks.length} {todayTasks.length === 1 ? "task" : "tasks"} planned
-                  for today. Setting 1–3 concrete objectives anchors deliberate focus and
-                  gives reflection a clear starting point.
-                </p>
-                <div className="pt-1 flex flex-wrap items-center gap-2">
-                  <Link
-                    href="/today"
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-[var(--radius-sm)] bg-bg-secondary border border-border-subtle text-text-primary hover:border-border-hover transition-colors cursor-pointer"
-                  >
-                    <Sparkles size={13} className="text-text-muted" />
-                    <span>Plan Today&apos;s Goals</span>
-                  </Link>
-                  <Link
-                    href="/tasks"
-                    className="inline-flex items-center gap-1 text-xs font-medium text-text-primary hover:text-text-secondary transition-colors cursor-pointer"
-                  >
-                    <span>View today&apos;s tasks</span>
-                    <ArrowRight size={12} />
-                  </Link>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                <h2 className="text-xl font-semibold tracking-tight text-text-primary">
-                  Day not planned yet
-                </h2>
-                <p className="text-xs sm:text-sm text-text-secondary leading-relaxed max-w-lg">
-                  Setting 1–3 concrete objectives anchors deliberate focus and gives reflection a clear starting point.
-                </p>
-                <div className="pt-1">
-                  <Link
-                    href="/today"
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-[var(--radius-sm)] bg-bg-secondary border border-border-subtle text-text-primary hover:border-border-hover transition-colors cursor-pointer"
-                  >
-                    <Sparkles size={13} className="text-text-muted" />
-                    <span>Plan Today&apos;s Goals</span>
-                  </Link>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Right Column (5 cols): Current Execution State */}
-          <div className="lg:col-span-5 lg:border-l lg:border-border-subtle lg:pl-8 space-y-3">
-            <span className="text-xs font-medium text-text-muted block">
-              Current Execution State
-            </span>
-
-            {activeSession ? (
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <span className="h-2 w-2 rounded-full bg-text-primary animate-ping" />
-                  <span className="text-xs font-semibold text-text-primary">
-                    Active Focus Session
-                  </span>
-                </div>
-                <p className="text-sm font-semibold text-text-primary truncate">
-                  {activeTask?.title || activeSession.notes || "Deliberate Execution Block"}
-                </p>
-                <div className="flex items-center gap-2 text-xs text-text-secondary pt-1">
-                  <Link
-                    href="/sessions"
-                    className="text-text-primary hover:opacity-80 font-medium inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <span>Inspect active session</span>
-                    <ArrowRight size={12} />
-                  </Link>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                <div className="flex items-center gap-2 text-xs text-text-muted">
-                  <span className="h-1.5 w-1.5 rounded-full bg-text-muted" />
-                  <span>No active session</span>
-                </div>
-
-                <div className="pt-1">
-                  <Link
-                    href="/sessions"
-                    className="inline-flex items-center gap-1.5 text-xs font-medium text-text-primary hover:text-text-secondary transition-colors cursor-pointer"
-                  >
-                    <Play size={11} className="fill-current" />
-                    <span>Start Focus Block</span>
-                  </Link>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* 3. SUPPORTING METRIC RIBBON */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 rounded-xl border border-border-subtle bg-bg-card divide-y lg:divide-y-0 lg:divide-x divide-border-subtle overflow-hidden">
-        {/* Metric 1: Observed Activity */}
-        <div className="p-4 sm:p-5 space-y-1">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-text-muted">Observed Activity</span>
-            <Activity size={14} className="text-text-muted" aria-hidden="true" />
-          </div>
-          <div className="text-xl sm:text-2xl font-semibold font-mono tracking-tight text-text-primary tabular-nums">
-            {activeDisplay}
-          </div>
-          <p className="text-[11px] text-text-muted">Desktop + Browser time</p>
-        </div>
-
-        {/* Metric 2: Focus Sessions */}
-        <div className="p-4 sm:p-5 space-y-1">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-text-muted">Observed activity blocks</span>
-            <Target size={14} className="text-text-muted" aria-hidden="true" />
-          </div>
-          <div className="text-xl sm:text-2xl font-semibold font-mono tracking-tight text-text-primary tabular-nums">
-            {sessionCount}
-          </div>
-          <p className="text-[11px] text-text-muted">Recorded desktop and browser activity</p>
-        </div>
-
-        {/* Metric 3: Planned Tasks */}
-        <div className="p-4 sm:p-5 space-y-1">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-text-muted">Tasks Completed</span>
-            <CheckCircle2 size={14} className="text-text-muted" aria-hidden="true" />
-          </div>
-          <div className="text-xl sm:text-2xl font-semibold font-mono tracking-tight text-text-primary tabular-nums">
-            {completedTasks.length}
-          </div>
-          <p className="text-[11px] text-text-muted">
-            tasks done
-          </p>
-        </div>
-      </div>
-
-      {/* 4. CURRENT OBSERVED TELEMETRY EVIDENCE */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="space-y-0.5">
-            <h3 className="text-base font-semibold tracking-tight text-text-primary">
-              Observed Activity Signal
-            </h3>
-            <p className="text-xs text-text-secondary">
-              Objective telemetry continuously reported from local desktop and browser collectors
-            </p>
-          </div>
-          <Link
-            href="/timeline"
-            className="text-xs text-text-secondary hover:text-text-primary inline-flex items-center gap-1 transition-colors cursor-pointer"
-          >
-            <span>View Timeline Evidence</span>
-            <ArrowRight size={12} />
-          </Link>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 rounded-xl border border-border-subtle bg-bg-card divide-y md:divide-y-0 md:divide-x divide-border-subtle overflow-hidden">
-          {/* Desktop Collector Signal */}
-          <div className="p-4 sm:p-5 space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <div className="flex items-center gap-1.5 text-text-muted">
-                <Monitor size={14} />
-                <span className="font-medium">Desktop Application</span>
-              </div>
-              <span className="text-[10px] font-mono text-text-muted">
-                {telemetry.secondsAgo !== null ? `${telemetry.secondsAgo}s ago` : "listening"}
-              </span>
-            </div>
-            <p className="text-sm font-medium text-text-primary truncate">
-              {telemetry.activeApp || "No foreground application active"}
-            </p>
-            {telemetry.windowTitle && (
-              <p className="text-xs text-text-secondary truncate">
-                {telemetry.windowTitle}
-              </p>
-            )}
-          </div>
-
-          {/* Browser Collector Signal */}
-          <div className="p-4 sm:p-5 space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <div className="flex items-center gap-1.5 text-text-muted">
-                <Globe size={14} />
-                <span className="font-medium">Browser Activity</span>
-              </div>
-              <span className="text-[10px] font-mono text-text-muted">
-                {telemetry.connected ? "connected" : "offline"}
-              </span>
-            </div>
-            <p className="text-sm font-medium text-text-primary truncate">
-              {telemetry.activeDomain || "No active domain reported"}
-            </p>
-            {telemetry.activeTabTitle && (
-              <p className="text-xs text-text-secondary truncate">
-                {telemetry.activeTabTitle}
-              </p>
-            )}
-          </div>
-        </div>
-      </div>
+          )}
+        </footer>
+      )}
     </PageContainer>
   );
 }

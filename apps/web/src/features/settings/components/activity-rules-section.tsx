@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import {
   Sliders,
@@ -56,6 +56,15 @@ export function ActivityRulesSection() {
 
   const rules = rulesData?.rules ?? [];
   const overrides = overridesData?.overrides ?? [];
+
+  useEffect(() => {
+    if (!showCreateModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowCreateModal(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showCreateModal]);
 
   const handleCreateRule = async (e: React.FormEvent) => {
     e.preventDefault();

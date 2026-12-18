@@ -11,6 +11,8 @@ export default defineConfig((options: Options) => ({
   },
   clean: true,
   format: ["esm"],
+  // Bundle internal dynamic imports into the MV3 worker. Chromium cannot load them at runtime.
+  splitting: false,
   platform: "browser",
   target: "es2022",
   sourcemap: true,

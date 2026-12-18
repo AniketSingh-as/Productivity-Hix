@@ -9,4 +9,5 @@ export default defineConfig({
   sourcemap: true,
   dts: true,
   external: ["@duckdb/node-api"],
+  noExternal: ["@repo/telemetry"],
 });

@@ -30,7 +30,7 @@ export function StatCard({
 }: StatCardProps) {
   return (
     <div
-      className={`rounded-[var(--radius-lg)] border border-border-subtle bg-bg-card p-4 flex flex-col justify-between gap-3 ${className}`}
+      className={`rounded-[var(--radius-md)] border border-border-default bg-bg-card p-4 flex flex-col justify-between gap-3 ${className}`}
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] font-medium uppercase tracking-wider text-text-tertiary truncate">
@@ -47,13 +47,13 @@ export function StatCard({
         )}
 
         {state === "ready" && (
-          <div className="text-xl font-semibold tracking-tight text-text-primary">
+          <div className="text-xl font-semibold font-mono tabular-nums tracking-tight text-text-primary">
             {value ?? "—"}
           </div>
         )}
 
         {state === "empty" && (
-          <div className="text-xl font-semibold tracking-tight text-text-tertiary">
+          <div className="text-xl font-semibold font-mono tabular-nums tracking-tight text-text-tertiary">
             {value ?? "0"}
           </div>
         )}

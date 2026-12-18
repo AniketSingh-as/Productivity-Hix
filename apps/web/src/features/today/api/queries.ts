@@ -1,18 +1,30 @@
 "use client";
 
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions, useQuery } from "@tanstack/react-query";
 import { resolveProductiveDay } from "@repo/types";
 import { getTodayPlan, getTomorrowPlan, getPlan } from "./client";
 
+export interface TodayPlanQueryOptions {
+  timezone?: string;
+  boundary?: string;
+  enabled?: boolean;
+}
+
 export const planQueries = {
   all: () => ["plans"] as const,
-  today: (date?: string) => {
+  today: (date?: string, options?: TodayPlanQueryOptions) => {
     const timezone =
-      typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : undefined;
-    const localDate = date ?? resolveProductiveDay(new Date(), { timezone });
+      options?.timezone ??
+      (typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : undefined);
+    const boundary = options?.boundary;
+    const localDate = date ?? resolveProductiveDay(new Date(), { timezone, boundary });
     return queryOptions({
-      queryKey: [...planQueries.all(), "today", localDate] as const,
-      queryFn: () => getTodayPlan(localDate, { timezone }),
+      queryKey: boundary
+        ? ([...planQueries.all(), "today", localDate, timezone ?? "default", boundary] as const)
+        : ([...planQueries.all(), "today", localDate] as const),
+      queryFn: () => getTodayPlan(localDate, { timezone, boundary }),
+      enabled: options?.enabled ?? true,
+      placeholderData: keepPreviousData,
       refetchOnWindowFocus: true,
       staleTime: 15_000,
     });
@@ -23,6 +35,7 @@ export const planQueries = {
     return queryOptions({
       queryKey: [...planQueries.all(), "tomorrow"] as const,
       queryFn: () => getTomorrowPlan({ timezone }),
+      placeholderData: keepPreviousData,
       refetchOnWindowFocus: true,
       staleTime: 30_000,
     });
@@ -36,8 +49,8 @@ export const planQueries = {
     }),
 };
 
-export function useTodayPlan(date?: string) {
-  return useQuery(planQueries.today(date));
+export function useTodayPlan(date?: string, options?: TodayPlanQueryOptions) {
+  return useQuery(planQueries.today(date, options));
 }
 
 export function useTomorrowPlan() {

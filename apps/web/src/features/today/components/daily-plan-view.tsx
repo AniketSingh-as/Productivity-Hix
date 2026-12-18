@@ -420,7 +420,7 @@ export function DailyPlanView({
 
   // 4. PLANNED STATE (Structured container with hairline dividers, zero card-in-card)
   return (
-    <div className={`rounded-xl border border-border-subtle bg-bg-card overflow-hidden ${className}`}>
+    <div className={`rounded-xl border border-border-subtle bg-bg-card overflow-hidden shadow-2xs ${className}`}>
       {/* Header Bar */}
       <div className="flex items-center justify-between px-5 py-4 border-b border-border-subtle">
         <div className="flex items-center gap-2.5">
@@ -442,20 +442,20 @@ export function DailyPlanView({
             <button
               type="button"
               onClick={() => setIsAssessing(!isAssessing)}
-              className={`text-xs flex items-center gap-1.5 transition-colors px-2.5 py-1.5 rounded-md border cursor-pointer ${
+              className={`text-xs flex items-center gap-1.5 transition-colors px-2.5 py-1.5 rounded-md border cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-border-strong ${
                 isAssessing
                   ? "border-border-hover bg-bg-secondary text-text-primary font-medium"
                   : "border-border-subtle text-text-muted hover:text-text-primary hover:bg-bg-secondary"
               }`}
             >
               <CheckCircle2 size={13} />
-              <span>{isAssessing ? "Done Assessing" : "Assess Outcomes"}</span>
+              <span>{isAssessing ? "Done assessing" : "Assess outcomes"}</span>
             </button>
           )}
           <button
             type="button"
             onClick={startEditing}
-            className="text-xs text-text-muted hover:text-text-primary flex items-center gap-1.5 transition-colors hover:bg-bg-secondary px-2.5 py-1.5 rounded-md border border-border-subtle cursor-pointer"
+            className="text-xs text-text-muted hover:text-text-primary flex items-center gap-1.5 transition-colors hover:bg-bg-secondary px-2.5 py-1.5 rounded-md border border-border-subtle cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-border-strong"
           >
             <Edit3 size={13} />
             <span>Edit</span>
@@ -488,10 +488,12 @@ export function DailyPlanView({
 
           return (
             <div key={goal.id} className="transition-colors">
-              {/* Goal Header Row */}
-              <div
-                className="flex items-center justify-between px-5 py-3.5 cursor-pointer select-none hover:bg-bg-secondary/40 transition-colors"
+              {/* Goal Header Row: a real button (keyboard operable disclosure) */}
+              <button
+                type="button"
                 onClick={() => toggleExpand(goal.id)}
+                aria-expanded={isExpanded}
+                className="w-full flex items-center justify-between px-5 py-3.5 cursor-pointer select-none hover:bg-bg-secondary/40 focus-visible:bg-bg-secondary/40 focus-visible:outline focus-visible:outline-1 focus-visible:outline-border-strong transition-colors text-left"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <span className="font-mono text-xs font-semibold text-text-secondary bg-bg-secondary px-1.5 py-0.5 rounded border border-border-subtle shrink-0">
@@ -502,21 +504,17 @@ export function DailyPlanView({
                   </span>
                   <span className="text-xs text-text-muted font-mono shrink-0 hidden sm:inline">
                     {tasks.length} {tasks.length === 1 ? "task" : "tasks"}
-                    {estString ? ` · ${estString}` : ""}
+                    {estString ? ` · ~${estString}` : ""}
                   </span>
                 </div>
 
                 <div className="flex items-center gap-2.5 shrink-0">
                   {goal.outcome && <OutcomeBadge outcome={goal.outcome} />}
-                  <button
-                    type="button"
-                    className="text-text-muted hover:text-text-primary p-0.5 transition-colors"
-                    aria-label={isExpanded ? "Collapse goal" : "Expand goal"}
-                  >
+                  <span className="text-text-muted p-0.5">
                     {isExpanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-                  </button>
+                  </span>
                 </div>
-              </div>
+              </button>
 
               {/* Collapsible Nested Tasks (Subtle hairline list, NOT nested cards) */}
               {isExpanded && (

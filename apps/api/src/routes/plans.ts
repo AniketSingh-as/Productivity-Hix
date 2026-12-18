@@ -1,7 +1,12 @@
 import { Router } from "express";
 import { dailyPlanUpsertSchema, goalOutcomeUpdateSchema } from "@repo/validation";
-import { resolveProductiveDay, resolveTomorrowProductiveDay } from "@repo/types";
+import {
+  normalizeIanaTimezone,
+  resolveProductiveDay,
+  resolveTomorrowProductiveDay,
+} from "@repo/types";
 import { requireAuth, userIdFrom } from "../middleware/auth";
+import { getDb } from "../lib/prisma";
 import {
   getDayPlan,
   upsertPlan,
@@ -12,14 +17,45 @@ import {
 export const plansRouter: Router = Router();
 plansRouter.use(requireAuth);
 
+async function resolveEffectiveDayParams(
+  userId: string,
+  reqTimezone?: string,
+  reqBoundary?: string,
+) {
+  let timezone = normalizeIanaTimezone(reqTimezone) ?? undefined;
+  let boundary = reqBoundary?.trim() || undefined;
+  if (!timezone || !boundary) {
+    try {
+      const dbAny = getDb() as unknown as {
+        userPreference?: {
+          findUnique?: (args: unknown) => Promise<{ timezone?: string | null; dayBoundary?: string | null } | null>;
+        };
+      };
+      const pref = await dbAny.userPreference?.findUnique?.({
+        where: { userId },
+        select: { timezone: true, dayBoundary: true },
+      });
+      if (!timezone && pref?.timezone) {
+        timezone = normalizeIanaTimezone(pref.timezone) ?? undefined;
+      }
+      if (!boundary && pref?.dayBoundary) {
+        boundary = pref.dayBoundary;
+      }
+    } catch {
+      // ignore on minimal mock DBs
+    }
+  }
+  return { timezone, boundary };
+}
+
 plansRouter.get("/today", async (request, response, next) => {
   try {
     const userId = userIdFrom(request);
-    const timezone = (request.query.timezone as string) || undefined;
-    const boundary = (request.query.boundary as string) || undefined;
+    const reqTz = (request.query.timezone as string) || undefined;
+    const reqBoundary = (request.query.boundary as string) || undefined;
+    const options = await resolveEffectiveDayParams(userId, reqTz, reqBoundary);
     const resolvedDate =
-      (request.query.date as string) ||
-      resolveProductiveDay(new Date(), { timezone, boundary });
+      (request.query.date as string) || resolveProductiveDay(new Date(), options);
 
     const plan = await getDayPlan(userId, resolvedDate);
     response.json(plan);
@@ -31,11 +67,11 @@ plansRouter.get("/today", async (request, response, next) => {
 plansRouter.get("/tomorrow", async (request, response, next) => {
   try {
     const userId = userIdFrom(request);
-    const timezone = (request.query.timezone as string) || undefined;
-    const boundary = (request.query.boundary as string) || undefined;
+    const reqTz = (request.query.timezone as string) || undefined;
+    const reqBoundary = (request.query.boundary as string) || undefined;
+    const options = await resolveEffectiveDayParams(userId, reqTz, reqBoundary);
     const resolvedDate =
-      (request.query.date as string) ||
-      resolveTomorrowProductiveDay(new Date(), { timezone, boundary });
+      (request.query.date as string) || resolveTomorrowProductiveDay(new Date(), options);
 
     const plan = await getDayPlan(userId, resolvedDate);
     response.json(plan);

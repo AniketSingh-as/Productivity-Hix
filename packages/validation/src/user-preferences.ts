@@ -1,17 +1,12 @@
 import { z } from "zod";
+import { isValidIanaTimezone, normalizeIanaTimezone } from "@repo/types";
 
 /**
- * Normalizes timezone strings. Explicitly converts deprecated IANA "Asia/Calcutta"
- * to canonical "Asia/Kolkata".
+ * Normalizes timezone strings. Explicitly converts deprecated exact IANA
+ * "Asia/Calcutta" to canonical "Asia/Kolkata", without rewriting invalid strings.
  */
 export function normalizeTimezone(tz: string | null | undefined): string | null {
-  if (!tz) return null;
-  const trimmed = tz.trim();
-  if (!trimmed) return null;
-  if (trimmed.toLowerCase() === "asia/calcutta" || trimmed.toLowerCase().includes("calcutta")) {
-    return "Asia/Kolkata";
-  }
-  return trimmed;
+  return normalizeIanaTimezone(tz);
 }
 
 export const PREFERRED_TIMEZONES = [
@@ -47,21 +42,52 @@ export const userPreferencesBaseSchema = z.object({
     .min(1)
     .nullable()
     .optional()
-    .transform((val) => normalizeTimezone(val)),
-  suppressCheckInsDuringFocus: z.boolean().default(true),
+    .transform((val) => normalizeTimezone(val))
+    .refine((val) => val === undefined || val === null || isValidIanaTimezone(val), {
+      message: "Must be a valid IANA timezone (e.g. Asia/Kolkata, America/New_York) or null for Automatic",
+    }),
+  suppressCheckInsDuringFocus: z.boolean(),
 });
 
-export const userPreferencesSchema = z.object({
-  dayBoundary: userPreferencesBaseSchema.shape.dayBoundary.default("00:00"),
-  quietHoursEnabled: userPreferencesBaseSchema.shape.quietHoursEnabled.default(true),
-  quietHoursStart: userPreferencesBaseSchema.shape.quietHoursStart.default("23:58"),
-  quietHoursEnd: userPreferencesBaseSchema.shape.quietHoursEnd.default("08:00"),
-  timezone: userPreferencesBaseSchema.shape.timezone,
-  suppressCheckInsDuringFocus: userPreferencesBaseSchema.shape.suppressCheckInsDuringFocus.default(true),
-});
+function validateEqualQuietHours(
+  val: {
+    quietHoursEnabled?: boolean;
+    quietHoursStart?: string;
+    quietHoursEnd?: string;
+  },
+  ctx: z.RefinementCtx,
+) {
+  if (
+    val.quietHoursEnabled !== false &&
+    val.quietHoursStart &&
+    val.quietHoursEnd &&
+    val.quietHoursStart === val.quietHoursEnd
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["quietHoursEnd"],
+      message: "Quiet hours start and end times cannot be the same when enabled.",
+    });
+  }
+}
 
+export const userPreferencesSchema = z
+  .object({
+    dayBoundary: userPreferencesBaseSchema.shape.dayBoundary.default("00:00"),
+    quietHoursEnabled: userPreferencesBaseSchema.shape.quietHoursEnabled.default(true),
+    quietHoursStart: userPreferencesBaseSchema.shape.quietHoursStart.default("23:58"),
+    quietHoursEnd: userPreferencesBaseSchema.shape.quietHoursEnd.default("08:00"),
+    timezone: userPreferencesBaseSchema.shape.timezone,
+    suppressCheckInsDuringFocus: z.boolean().default(true),
+  })
+  .superRefine(validateEqualQuietHours);
 
-export const userPreferencesUpdateSchema = userPreferencesBaseSchema.partial();
+export const userPreferencesUpdateSchema = userPreferencesBaseSchema
+  .partial()
+  .extend({
+    revision: z.number().int().positive().optional(),
+  })
+  .superRefine(validateEqualQuietHours);
 
 export type UserPreferencesInput = z.infer<typeof userPreferencesSchema>;
 export type UserPreferencesUpdateInput = z.infer<typeof userPreferencesUpdateSchema>;

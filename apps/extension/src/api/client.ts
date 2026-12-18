@@ -1,18 +1,20 @@
 import type {
-  LearningAssessment,
-  Task,
-  WorkSession,
+  ActivitySummary,
   CheckIn,
   CheckInPatternCandidate,
-  DayPlanResponse,
   DailyGoal,
+  DayPlanResponse,
   GoalOutcome,
-  UserPreferences,
+  LearningAssessment,
+  LearningEvaluationMode,
+  LearningSelfRating,
   PromptEvent,
   PromptEventType,
+  Task,
+  UserPreferences,
+  WorkSession,
 } from "@repo/types";
-import type { ActivitySummary } from "@repo/types";
-import type { TelemetryBatch, BatchIngestionResult } from "@repo/telemetry";
+import type { BatchIngestionResult, TelemetryBatch } from "@repo/telemetry";
 import {
   type CheckInCreateInput,
   type DailyPlanUpsertInput,
@@ -21,6 +23,17 @@ import {
 } from "@repo/validation";
 import { getSettings } from "../storage/settings";
 
+export class ExtensionApiError extends Error {
+  status: number;
+  details?: Record<string, unknown>;
+  constructor(message: string, status: number, details?: Record<string, unknown>) {
+    super(message);
+    this.name = "ExtensionApiError";
+    this.status = status;
+    this.details = details;
+  }
+}
+
 export class ExtensionApiClient {
   async request<T>(path: string, init?: RequestInit): Promise<T> {
     const settings = await getSettings();
@@ -28,17 +41,30 @@ export class ExtensionApiClient {
     if (settings.deviceToken) {
       headers["x-device-token"] = settings.deviceToken;
       headers.Authorization = `Bearer ${settings.deviceToken}`;
-    } else if (settings.userId) {
+    }
+    if (settings.userId) {
       headers["x-user-id"] = settings.userId;
     }
+
     const response = await fetch(`${settings.apiUrl.replace(/\/$/, "")}${path}`, {
       ...init,
       headers: { ...headers, ...init?.headers },
-      body: init?.body && typeof init.body === "object" && !(init.body instanceof FormData)
-        ? JSON.stringify(init.body)
-        : init?.body,
+      body:
+        init?.body && typeof init.body === "object" && !(init.body instanceof FormData)
+          ? JSON.stringify(init.body)
+          : init?.body,
     });
-    if (!response.ok) throw new Error(`API request failed (${response.status})`);
+
+    if (!response.ok) {
+      const errorBody = await response.json().catch(() => null);
+      throw new ExtensionApiError(
+        errorBody?.error ?? `API request failed (${response.status})`,
+        response.status,
+        errorBody && typeof errorBody === "object"
+          ? (errorBody as Record<string, unknown>)
+          : undefined,
+      );
+    }
     return response.json() as Promise<T>;
   }
 
@@ -53,19 +79,61 @@ export class ExtensionApiClient {
     });
   }
 
-  getTasks() { return this.request<Task[]>("/api/tasks"); }
-  getSessions() { return this.request<WorkSession[]>("/api/sessions"); }
-  getAssessments() { return this.request<LearningAssessment[]>("/api/learning/assessments"); }
-  getTodaySummary(timezone?: string) {
-    const rawTz =
-      timezone ??
-      (typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : undefined);
-    const tz = normalizeTimezone(rawTz);
-    const qs = tz ? `?timezone=${encodeURIComponent(tz)}` : "";
-    return this.request<ActivitySummary>(`/api/activity/summary${qs}`);
+  getTasks() {
+    return this.request<Task[]>("/api/tasks");
   }
-  getCheckIns() { return this.request<CheckIn[]>("/api/check-ins"); }
-  getCheckInPatterns() { return this.request<CheckInPatternCandidate[]>("/api/check-ins/patterns"); }
+
+  getSessions() {
+    return this.request<WorkSession[]>("/api/sessions");
+  }
+
+  getSessionsStartedAt(startedAt: string) {
+    const query = new URLSearchParams({ from: startedAt, to: startedAt, limit: "50" });
+    return this.request<WorkSession[]>(`/api/sessions?${query}`, {
+      signal: AbortSignal.timeout(8000),
+    });
+  }
+
+  getAssessments() {
+    return this.request<LearningAssessment[]>("/api/learning/assessments");
+  }
+
+  getTodaySummary(params?: {
+    timezone?: string;
+    boundary?: string;
+    from?: string;
+    to?: string;
+  } | string) {
+    const qs = new URLSearchParams();
+    if (typeof params === "string") {
+      const tz = normalizeTimezone(params);
+      if (tz) qs.set("timezone", tz);
+    } else if (params) {
+      if (params.from && params.to) {
+        qs.set("from", params.from);
+        qs.set("to", params.to);
+      } else {
+        const tz = normalizeTimezone(params.timezone);
+        if (tz) qs.set("timezone", tz);
+        if (params.boundary) qs.set("boundary", params.boundary);
+      }
+    } else {
+      const rawTz =
+        typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : undefined;
+      const tz = normalizeTimezone(rawTz);
+      if (tz) qs.set("timezone", tz);
+    }
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request<ActivitySummary>(`/api/activity/summary${suffix}`);
+  }
+
+  getCheckIns() {
+    return this.request<CheckIn[]>("/api/check-ins");
+  }
+
+  getCheckInPatterns() {
+    return this.request<CheckInPatternCandidate[]>("/api/check-ins/patterns");
+  }
 
   deliverPromptEvent(input: { type: PromptEventType; refId?: string | null }) {
     return this.request<PromptEvent>("/api/check-ins/prompt-events", {
@@ -80,20 +148,32 @@ export class ExtensionApiClient {
       body: JSON.stringify(input),
     });
   }
-  
-  getTodayPlan(date?: string, timezone?: string) {
+
+  getTodayPlan(date?: string, options?: string | { timezone?: string; boundary?: string }) {
     const params = new URLSearchParams();
     if (date) params.set("date", date);
-    const tz = normalizeTimezone(timezone);
-    if (tz) params.set("timezone", tz);
+    if (typeof options === "string") {
+      const tz = normalizeTimezone(options);
+      if (tz) params.set("timezone", tz);
+    } else if (options) {
+      const tz = normalizeTimezone(options.timezone);
+      if (tz) params.set("timezone", tz);
+      if (options.boundary) params.set("boundary", options.boundary);
+    }
     const query = params.toString() ? `?${params.toString()}` : "";
     return this.request<DayPlanResponse>(`/api/plans/today${query}`);
   }
 
-  getTomorrowPlan(timezone?: string) {
+  getTomorrowPlan(options?: string | { timezone?: string; boundary?: string }) {
     const params = new URLSearchParams();
-    const tz = normalizeTimezone(timezone);
-    if (tz) params.set("timezone", tz);
+    if (typeof options === "string") {
+      const tz = normalizeTimezone(options);
+      if (tz) params.set("timezone", tz);
+    } else if (options) {
+      const tz = normalizeTimezone(options.timezone);
+      if (tz) params.set("timezone", tz);
+      if (options.boundary) params.set("boundary", options.boundary);
+    }
     const query = params.toString() ? `?${params.toString()}` : "";
     return this.request<DayPlanResponse>(`/api/plans/tomorrow${query}`);
   }
@@ -122,34 +202,59 @@ export class ExtensionApiClient {
     });
   }
 
-  createTask(data: { title: string; plannedDurationMinutes?: number; priority?: Task["priority"]; goalId?: string | null; productiveDate?: string | null }) {
+  createTask(data: {
+    title: string;
+    plannedDurationMinutes?: number | null;
+    priority?: Task["priority"];
+    goalId?: string | null;
+    productiveDate?: string | null;
+  }) {
     return this.request<Task>("/api/tasks", {
       method: "POST",
       body: JSON.stringify(data),
     });
   }
 
-  updateTask(id: string, data: { status?: Task["status"]; title?: string; priority?: Task["priority"]; goalId?: string | null; productiveDate?: string | null }) {
+  updateTask(
+    id: string,
+    data: {
+      status?: Task["status"];
+      title?: string;
+      priority?: Task["priority"];
+      goalId?: string | null;
+      productiveDate?: string | null;
+    },
+  ) {
     return this.request<Task>(`/api/tasks/${id}`, {
       method: "PATCH",
       body: JSON.stringify(data),
     });
   }
 
-  startSession(taskId?: string, durationMinutes?: number) {
+  startSession(
+    taskId?: string | null,
+    durationMinutes?: number | null,
+    notes?: string | null,
+  ) {
+    const trimmedNotes = notes?.trim() || null;
     return this.request<WorkSession>("/api/sessions", {
       method: "POST",
       body: JSON.stringify({
         taskId: taskId ?? null,
-        targetDurationMinutes: durationMinutes ?? null,
+        targetDurationMinutes:
+          typeof durationMinutes === "number" && durationMinutes > 0
+            ? durationMinutes
+            : null,
         source: "extension_focus",
-        notes: durationMinutes ? `Focus session: ${durationMinutes}m` : null,
+        notes: trimmedNotes,
       }),
     });
   }
 
   getActiveSession() {
-    return this.request<WorkSession | null>("/api/sessions/active");
+    return this.request<WorkSession | null>("/api/sessions/active", {
+      signal: AbortSignal.timeout(8000),
+    });
   }
 
   pauseSession(id: string) {
@@ -177,14 +282,21 @@ export class ExtensionApiClient {
     });
   }
 
-  submitLearningAnswer(questionId: string, answer: string, score: number) {
+  submitLearningAnswer(input: {
+    questionId: string;
+    answer?: string | null;
+    score?: number | null;
+    evaluationMode?: LearningEvaluationMode;
+    selfRating?: LearningSelfRating | null;
+    skipped?: boolean;
+  }) {
     return this.request("/api/learning/answers", {
       method: "POST",
-      body: JSON.stringify({ questionId, answer, score }),
+      body: JSON.stringify(input),
     });
   }
 
-  async exportData(): Promise<any> {
+  async exportData(): Promise<unknown> {
     return this.request("/api/export");
   }
 
@@ -211,6 +323,8 @@ export const apiClient = new ExtensionApiClient();
 export type ExtensionStatus = {
   installationId: string;
   authenticated: boolean;
+  webUrl: string;
+  apiUrl: string;
   deviceToken?: string;
   trackingPaused: boolean;
   eventsCreated: number;
@@ -227,6 +341,16 @@ export type ExtensionStatus = {
     timestamp: string;
     count: number;
     status: number;
+  } | null;
+  lastAttempt?: {
+    timestamp: string;
+    status: number | null;
+    error: string | null;
+  } | null;
+  lastError?: {
+    timestamp: string;
+    code: string;
+    message: string;
   } | null;
   queueSize: number;
   apiReachable: boolean;
@@ -257,9 +381,15 @@ export type ExtensionStatus = {
     quietHoursEnabled: boolean;
     quietHoursStart: string;
     quietHoursEnd: string;
+    timezone?: string | null;
     afterFocusReflection: boolean;
     suppressCheckInsDuringFocus?: boolean;
-    eligibility?: { eligible: boolean; reason: string; nextCheckInMs?: number; remainingSeconds?: number };
+    eligibility?: {
+      eligible: boolean;
+      reason: string;
+      nextCheckInMs?: number;
+      remainingSeconds?: number;
+    };
     pendingCheckIns?: number;
   };
 };
@@ -269,7 +399,10 @@ export function getExtensionStatus() {
 }
 
 export function setTrackingPaused(trackingPaused: boolean) {
-  return chrome.runtime.sendMessage({ type: "set-tracking", trackingPaused }) as Promise<ExtensionStatus>;
+  return chrome.runtime.sendMessage({
+    type: "set-tracking",
+    trackingPaused,
+  }) as Promise<ExtensionStatus>;
 }
 
 export function triggerSync() {
@@ -281,16 +414,21 @@ export function triggerAuth() {
 }
 
 export function triggerCheckInNotification() {
-  return chrome.runtime.sendMessage({ type: "trigger-checkin-notification" }) as Promise<{
+  return chrome.runtime.sendMessage({
+    type: "trigger-checkin-notification",
+  }) as Promise<{
     sent: boolean;
-    state: any;
+    state: unknown;
   }>;
 }
 
 export function resetSchedulerTimer(seconds?: number) {
-  return chrome.runtime.sendMessage({ type: "reset-scheduler-timer", seconds }) as Promise<{
+  return chrome.runtime.sendMessage({
+    type: "reset-scheduler-timer",
+    seconds,
+  }) as Promise<{
     success: boolean;
-    state: any;
+    state: unknown;
   }>;
 }
 
@@ -298,22 +436,30 @@ export function updateSchedulerConfig(config: {
   devMode?: boolean;
   devIntervalSeconds?: number;
   customIntervalSeconds?: number;
+  periodicRemindersEnabled?: boolean;
   checkInsPaused?: boolean;
   quietHoursEnabled?: boolean;
   quietHoursStart?: string;
   quietHoursEnd?: string;
+  timezone?: string | null;
   afterFocusReflection?: boolean;
   suppressCheckInsDuringFocus?: boolean;
   resetCooldown?: boolean;
 }) {
-  return chrome.runtime.sendMessage({ type: "update-scheduler-config", config }) as Promise<{
+  return chrome.runtime.sendMessage({
+    type: "update-scheduler-config",
+    config,
+  }) as Promise<{
     success: boolean;
-    state: any;
+    state: unknown;
   }>;
 }
 
 export function submitCheckIn(payload: CheckInCreateInput) {
-  return chrome.runtime.sendMessage({ type: "submit-checkin", payload }) as Promise<{
+  return chrome.runtime.sendMessage({
+    type: "submit-checkin",
+    payload,
+  }) as Promise<{
     success: boolean;
     queuedOffline: boolean;
     checkIn?: CheckIn;
@@ -321,21 +467,30 @@ export function submitCheckIn(payload: CheckInCreateInput) {
   }>;
 }
 
-/** The engine's queued prompt: its real tracked interval plus the lifecycle event id. */
 export function getReflectionPrompt() {
-  return chrome.runtime.sendMessage({ type: "get-reflection-prompt" }) as Promise<{
+  return chrome.runtime.sendMessage({
+    type: "get-reflection-prompt",
+  }) as Promise<{
     windowStart: string | null;
     windowEnd: string | null;
     promptEventId: string | null;
   }>;
 }
 
-/**
- * Best-effort delivery of a prompt lifecycle event. Failure resolves to
- * null — consumers degrade to uncorrelated submissions instead of failing
- * the reflection flow over a bookkeeping row.
- */
-export async function deliverPromptEvent(input: { type: PromptEventType; refId?: string | null }) {
+export function getInactivityGapPrompt() {
+  return chrome.runtime.sendMessage({
+    type: "get-inactivity-gap",
+  }) as Promise<{
+    gapStart: string | null;
+    gapEnd: string | null;
+    durationMinutes: number | null;
+  }>;
+}
+
+export async function deliverPromptEvent(input: {
+  type: PromptEventType;
+  refId?: string | null;
+}) {
   try {
     return await apiClient.deliverPromptEvent(input);
   } catch {
@@ -343,8 +498,6 @@ export async function deliverPromptEvent(input: { type: PromptEventType; refId?:
   }
 }
 
-/** One-tap skip of a delivered prompt; routed through the background so the
- * engine's pending context is consumed too. Best-effort, never blocks close. */
 export async function skipPromptEvent() {
   try {
     await chrome.runtime.sendMessage({ type: "skip-reflection-prompt" });
@@ -355,16 +508,20 @@ export async function skipPromptEvent() {
 }
 
 export function getFocusGuardConfig() {
-  return chrome.runtime.sendMessage({ type: "get-focus-guard-config" }) as Promise<{
+  return chrome.runtime.sendMessage({
+    type: "get-focus-guard-config",
+  }) as Promise<{
     enabled: boolean;
     limit: number;
   }>;
 }
 
 export function updateFocusGuardConfig(config: { enabled?: boolean; limit?: number }) {
-  return chrome.runtime.sendMessage({ type: "update-focus-guard-config", config }) as Promise<{
+  return chrome.runtime.sendMessage({
+    type: "update-focus-guard-config",
+    config,
+  }) as Promise<{
     success: boolean;
     config: { enabled: boolean; limit: number };
   }>;
 }
-

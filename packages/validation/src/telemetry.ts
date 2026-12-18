@@ -41,6 +41,7 @@ export const browserActivityDataSchema = z.object({
   sanitizedUrl: z.string(),
   pageTitle: z.string(),
   audible: z.boolean().optional(),
+  focused: z.boolean().optional(),
   incognito: z.boolean().optional(),
   tabCount: z.number().int().nonnegative().optional(),
   idleState: z.enum(["active", "idle"]).optional(),

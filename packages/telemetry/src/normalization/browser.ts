@@ -28,6 +28,7 @@ export type RawBrowserTabEvent = {
   timestamp?: string;
   durationMs?: number;
   audible?: boolean;
+  focused?: boolean;
   incognito?: boolean;
   tabCount?: number;
 };
@@ -55,6 +56,7 @@ export function normalizeBrowserTabEvent(
       sanitizedUrl,
       pageTitle: rawEvent.title || "",
       audible: rawEvent.audible,
+      ...(rawEvent.focused !== undefined ? { focused: rawEvent.focused } : {}),
       incognito: rawEvent.incognito,
       tabCount: rawEvent.tabCount,
     },

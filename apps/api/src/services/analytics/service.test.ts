@@ -485,6 +485,9 @@ describe("DuckDB Analytical Projection Invariants & Resilience", () => {
       accepted: 1,
       duplicates: 0,
       rejected: 0,
+      acceptedIds: ["real-batch-ev-1"],
+      duplicateIds: [],
+      rejectedDetails: [],
     });
 
     // 3. CRITICAL INVARIANT: Invalidation happened!

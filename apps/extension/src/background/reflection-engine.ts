@@ -1,8 +1,9 @@
+import { isProductionBuild, isWithinQuietWindow } from "../lib/env";
 import { activityEngine, type ActivityState } from "./activity-engine";
 import { showCheckInNotification } from "./notifications";
 
 const STORAGE_KEY = "productivehix_reflection_engine_state";
-const SCHEDULER_STORAGE_KEY = "productivehix_scheduler_state"; // For reading user settings
+const SCHEDULER_STORAGE_KEY = "productivehix_scheduler_state";
 
 interface EngineState {
   activeTimeMs: number;
@@ -10,16 +11,26 @@ interface EngineState {
   lastNotificationClickedAt: number | null;
   lastCompletedCheckInAt: number | null;
   cooldownUntil: number | null;
-  // The engine's actually-tracked reflection window: set when a prompt is
-  // queued/dispatched so the submitted check-in carries a real interval
-  // instead of a synthesized trailing hour. Cleared once consumed.
   pendingWindowStart: number | null;
   pendingWindowEnd: number | null;
-  // Delivered prompt lifecycle record — the denominator row for this prompt
-  // (skip resolves SKIPPED, submitting the check-in resolves ANSWERED
-  // atomically server-side). null = delivery failed/offline; the reflection
-  // then saves uncorrelated rather than fabricating a denominator entry.
   pendingPromptEventId: string | null;
+}
+
+interface ReflectionConfig {
+  devMode: boolean;
+  periodicRemindersEnabled: boolean;
+  afterFocusReflection: boolean;
+  suppressCheckInsDuringFocus: boolean;
+  devIntervalSeconds: number;
+  checkInsPaused: boolean;
+  sleepScheduleEnabled: boolean;
+  sleepStart: string;
+  sleepEnd: string;
+  timezone: string | null;
+  revision?: number;
+  nextTriggerAt?: number | null;
+  activeSecondsInWindow?: number;
+  checkInCooldownUntil?: string | null;
 }
 
 const DEFAULT_STATE: EngineState = {
@@ -33,48 +44,89 @@ const DEFAULT_STATE: EngineState = {
   pendingPromptEventId: null,
 };
 
+const DEFAULT_CONFIG: ReflectionConfig = {
+  devMode: false,
+  periodicRemindersEnabled: false,
+  afterFocusReflection: true,
+  suppressCheckInsDuringFocus: true,
+  devIntervalSeconds: 3000,
+  checkInsPaused: true,
+  sleepScheduleEnabled: true,
+  sleepStart: "23:58",
+  sleepEnd: "08:00",
+  timezone: null,
+};
+
 export class ReflectionEngine {
   private state: EngineState = { ...DEFAULT_STATE };
-  private config: any = {};
+  private config: ReflectionConfig = { ...DEFAULT_CONFIG };
   private loaded = false;
+  private readonly ready: Promise<void>;
   private isTriggering = false;
   private previousActivityState: ActivityState = "IDLE";
 
   constructor() {
-    this.init();
+    this.ready = this.init();
   }
 
   private async init() {
     await this.loadState();
-    
-    // Subscribe to raw ticks
+
     activityEngine.subscribe((state, dtMs, now) => {
-      this.handleTick(state, dtMs, now);
+      void this.handleTick(state, dtMs, now);
     });
+  }
+
+  private normalizeConfigForRuntime(raw: Partial<ReflectionConfig>): ReflectionConfig {
+    const isProd = isProductionBuild();
+    return {
+      ...DEFAULT_CONFIG,
+      ...raw,
+      // Production builds never use accelerated dev cadences
+      devMode: isProd ? false : Boolean(raw.devMode),
+      devIntervalSeconds: isProd
+        ? 50 * 60
+        : (raw.devIntervalSeconds ?? DEFAULT_CONFIG.devIntervalSeconds),
+      suppressCheckInsDuringFocus: raw.suppressCheckInsDuringFocus ?? true,
+      sleepScheduleEnabled: raw.sleepScheduleEnabled ?? true,
+      sleepStart: raw.sleepStart || "23:58",
+      sleepEnd: raw.sleepEnd || "08:00",
+      timezone: raw.timezone ?? null,
+    };
   }
 
   private async loadState() {
     const data = await chrome.storage.local.get([STORAGE_KEY, SCHEDULER_STORAGE_KEY]);
     if (data[STORAGE_KEY]) {
-      this.state = { ...DEFAULT_STATE, ...data[STORAGE_KEY] };
+      this.state = { ...DEFAULT_STATE, ...(data[STORAGE_KEY] as Partial<EngineState>) };
     }
-    
-    // Load config from old scheduler state so UI settings (like 50m / 10s presets) continue working
-    const defaults = {
-      devMode: true,
-      devIntervalSeconds: 10,
-      checkInsPaused: false,
-      sleepScheduleEnabled: true,
-      sleepStart: "23:00",
-      sleepEnd: "07:00",
-      suppressCheckInsDuringFocus: true,
-    };
+
     if (data[SCHEDULER_STORAGE_KEY]) {
-      this.config = { ...defaults, ...data[SCHEDULER_STORAGE_KEY] };
+      const saved = data[SCHEDULER_STORAGE_KEY] as Partial<ReflectionConfig>;
+      this.config = this.normalizeConfigForRuntime(saved);
+      if (saved.periodicRemindersEnabled === undefined) {
+        this.config.periodicRemindersEnabled = false;
+        this.config.devMode = false;
+        this.state.activeTimeMs = 0;
+      }
     } else {
-      this.config = defaults;
+      this.config = this.normalizeConfigForRuntime(DEFAULT_CONFIG);
     }
+
     this.loaded = true;
+    if (!this.config.periodicRemindersEnabled) {
+      chrome.notifications?.getAll?.((notifications) => {
+        for (const id of Object.keys(notifications)) {
+          if (
+            id === "productivehix-hourly-reflection" ||
+            /^productivehix-checkin-\d+$/.test(id) ||
+            id.startsWith("focus-target-")
+          ) {
+            void chrome.notifications.clear(id);
+          }
+        }
+      });
+    }
   }
 
   private async saveState() {
@@ -84,9 +136,11 @@ export class ReflectionEngine {
   public async reloadConfig() {
     const data = await chrome.storage.local.get(SCHEDULER_STORAGE_KEY);
     if (data[SCHEDULER_STORAGE_KEY]) {
-      this.config = { ...this.config, ...data[SCHEDULER_STORAGE_KEY] };
-      
-      // If the cooldown in the UI was reset, clear our cooldown
+      this.config = this.normalizeConfigForRuntime({
+        ...this.config,
+        ...(data[SCHEDULER_STORAGE_KEY] as Partial<ReflectionConfig>),
+      });
+
       if (!this.config.checkInCooldownUntil) {
         this.state.cooldownUntil = null;
         await this.saveState();
@@ -94,43 +148,78 @@ export class ReflectionEngine {
     }
   }
 
-  public async updateConfig(patch: Partial<any>) {
-    this.config = { ...this.config, ...patch };
+  public async updateConfig(
+    patch: Partial<ReflectionConfig> & {
+      quietHoursEnabled?: boolean;
+      quietHoursStart?: string;
+      quietHoursEnd?: string;
+      resetCooldown?: boolean;
+      customIntervalSeconds?: number;
+    },
+  ) {
+    await this.ready;
 
-    // Support quiet hours aliases
+    // Ignore stale preference revisions if a newer account revision is already applied
+    if (
+      patch.revision != null &&
+      this.config.revision != null &&
+      patch.revision < this.config.revision
+    ) {
+      return;
+    }
+
+    const next: ReflectionConfig & { customIntervalSeconds?: number } = {
+      ...this.config,
+      ...patch,
+    };
+
     if (patch.quietHoursEnabled !== undefined) {
-      this.config.sleepScheduleEnabled = patch.quietHoursEnabled;
+      next.sleepScheduleEnabled = patch.quietHoursEnabled;
     }
     if (patch.quietHoursStart) {
-      this.config.sleepStart = patch.quietHoursStart;
+      next.sleepStart = patch.quietHoursStart;
     }
     if (patch.quietHoursEnd) {
-      this.config.sleepEnd = patch.quietHoursEnd;
+      next.sleepEnd = patch.quietHoursEnd;
     }
-    if (patch.suppressCheckInsDuringFocus !== undefined) {
-      this.config.suppressCheckInsDuringFocus = patch.suppressCheckInsDuringFocus;
+    if (patch.timezone !== undefined) {
+      next.timezone = patch.timezone;
     }
-
-    if (patch.resetCooldown) {
+    if (patch.periodicRemindersEnabled !== undefined) {
+      next.checkInsPaused = !patch.periodicRemindersEnabled;
+    } else if (patch.checkInsPaused !== undefined) {
+      next.periodicRemindersEnabled = !patch.checkInsPaused;
+    }
+    if (patch.resetCooldown || patch.periodicRemindersEnabled !== undefined) {
       this.state.cooldownUntil = null;
       this.state.activeTimeMs = 0;
     }
 
-    const intervalSec = this.config.devMode ? (this.config.devIntervalSeconds || 10) : 50 * 60;
+    this.config = this.normalizeConfigForRuntime(next);
+
+    const intervalSec = this.config.devMode
+      ? Math.max(5, this.config.devIntervalSeconds || 10)
+      : 50 * 60;
     this.config.nextTriggerAt = Date.now() + intervalSec * 1000;
     this.config.activeSecondsInWindow = 0;
 
     await chrome.storage.local.set({ [SCHEDULER_STORAGE_KEY]: this.config });
     await this.saveState();
-    console.log("[ReflectionEngine] Updated config:", this.config);
   }
 
   public async resetTimer(seconds?: number) {
-    if (seconds) {
+    await this.ready;
+    const isProd = isProductionBuild();
+    if (!isProd && seconds) {
       this.config.devIntervalSeconds = seconds;
       this.config.devMode = true;
     }
-    const intervalSec = seconds || (this.config.devMode ? (this.config.devIntervalSeconds || 10) : 50 * 60);
+    const intervalSec =
+      !isProd && seconds
+        ? seconds
+        : this.config.devMode
+          ? this.config.devIntervalSeconds || 10
+          : 50 * 60;
     this.state.activeTimeMs = 0;
     this.state.cooldownUntil = null;
     this.config.nextTriggerAt = Date.now() + intervalSec * 1000;
@@ -140,11 +229,11 @@ export class ReflectionEngine {
   }
 
   public getSchedulerStatus() {
-    const intervalSec = this.config.devMode ? (this.config.devIntervalSeconds || 10) : 50 * 60;
+    const intervalSec = this.config.devMode
+      ? Math.max(5, this.config.devIntervalSeconds || 10)
+      : 50 * 60;
     const activeSec = Math.floor(this.state.activeTimeMs / 1000);
     const activeRemainingSec = Math.max(0, intervalSec - activeSec);
-    // A snooze ("Later") sets cooldownUntil; the real next trigger is whichever
-    // gate closes last. The UI countdown must reflect that, not just active time.
     const cooldownRemainingSec = this.state.cooldownUntil
       ? Math.max(0, Math.ceil((this.state.cooldownUntil - Date.now()) / 1000))
       : 0;
@@ -153,21 +242,39 @@ export class ReflectionEngine {
 
     return {
       ...this.config,
+      quietHoursEnabled: this.config.sleepScheduleEnabled,
+      quietHoursStart: this.config.sleepStart,
+      quietHoursEnd: this.config.sleepEnd,
+      checkInsPaused: !this.config.periodicRemindersEnabled,
       activeSecondsInWindow: activeSec,
       nextTriggerAt,
       remainingSecondsUntilTrigger: remainingSec,
-      lastNotificationSentAt: this.state.lastNotificationSentAt ? new Date(this.state.lastNotificationSentAt).toISOString() : null,
-      lastNotificationClickedAt: this.state.lastNotificationClickedAt ? new Date(this.state.lastNotificationClickedAt).toISOString() : null,
-      lastCompletedCheckIn: this.state.lastCompletedCheckInAt ? new Date(this.state.lastCompletedCheckInAt).toISOString() : null,
-      checkInCooldownUntil: this.state.cooldownUntil ? new Date(this.state.cooldownUntil).toISOString() : null,
+      lastNotificationSentAt: this.state.lastNotificationSentAt
+        ? new Date(this.state.lastNotificationSentAt).toISOString()
+        : null,
+      lastNotificationClickedAt: this.state.lastNotificationClickedAt
+        ? new Date(this.state.lastNotificationClickedAt).toISOString()
+        : null,
+      lastCompletedCheckIn: this.state.lastCompletedCheckInAt
+        ? new Date(this.state.lastCompletedCheckInAt).toISOString()
+        : null,
+      checkInCooldownUntil: this.state.cooldownUntil
+        ? new Date(this.state.cooldownUntil).toISOString()
+        : null,
       eligibility: {
-        eligible: remainingSec <= 0,
-        reason:
-          remainingSec <= 0
-            ? "Active time threshold reached"
-            : cooldownRemainingSec > activeRemainingSec
-              ? `In cooldown (${cooldownRemainingSec}s remaining)`
-              : `Accumulating active time (${activeRemainingSec}s remaining)`,
+        eligible:
+          this.config.periodicRemindersEnabled &&
+          remainingSec <= 0 &&
+          !this.isWithinSleepSchedule(Date.now()),
+        reason: !this.config.periodicRemindersEnabled
+          ? "Check-in reminders are off on this browser"
+          : this.isWithinSleepSchedule(Date.now())
+            ? "Paused during quiet hours"
+            : remainingSec <= 0
+              ? "Active time threshold reached"
+              : cooldownRemainingSec > activeRemainingSec
+                ? `In cooldown (${cooldownRemainingSec}s remaining)`
+                : `Accumulating active time (${activeRemainingSec}s remaining)`,
         remainingSeconds: remainingSec,
       },
     };
@@ -175,34 +282,30 @@ export class ReflectionEngine {
 
   public async handleWakeupGap(gapMs: number, now: number) {
     if (!this.loaded) await this.loadState();
-    const thresholdMs = this.config.devMode ? 15000 : 15 * 60 * 1000;
+    const thresholdMs = this.config.devMode ? 15_000 : 15 * 60 * 1000;
     if (gapMs >= thresholdMs) {
-      console.log(`[ReflectionEngine] Wakeup gap (${gapMs}ms) detected. Clearing active work accumulator.`);
+      // Never deliver a wake backlog burst of stale reminders
       this.state.activeTimeMs = 0;
-      this.state.cooldownUntil = now + (this.config.devMode ? 5000 : 2 * 60 * 1000);
+      this.state.cooldownUntil = now + (this.config.devMode ? 5_000 : 2 * 60 * 1000);
       await this.saveState();
     }
   }
 
-  public async notifyFocusEnded(taskTitle?: string) {
-    const { showFocusEndedNotification } = await import("./notifications");
-    await showFocusEndedNotification({ taskTitle });
+  public async resetFocusAccumulation() {
+    await this.ready;
+    this.state.activeTimeMs = 0;
+    await this.saveState();
   }
 
   public async forceReset() {
     this.state.activeTimeMs = 0;
     this.state.cooldownUntil = null;
-    // Any unconsumed prompt window is stale once the flow is force-reset.
     this.state.pendingWindowStart = null;
     this.state.pendingWindowEnd = null;
     this.state.pendingPromptEventId = null;
     await this.saveState();
   }
 
-  /**
-   * Window the queued prompt covers — the engine's actually-tracked
-   * interval, or nulls when there is none. Never synthesized.
-   */
   public getPendingWindow(): { windowStart: string | null; windowEnd: string | null } {
     const start = this.state.pendingWindowStart;
     const end = this.state.pendingWindowEnd;
@@ -212,10 +315,6 @@ export class ReflectionEngine {
     };
   }
 
-  /**
-   * The full queued prompt context for the popup: real window + the delivered
-   * prompt lifecycle id (drives answered/skipped resolution).
-   */
   public getPendingPrompt(): {
     windowStart: string | null;
     windowEnd: string | null;
@@ -226,18 +325,12 @@ export class ReflectionEngine {
 
   public async recordCheckInCompleted() {
     this.state.lastCompletedCheckInAt = Date.now();
-    // The pending window has been consumed by the submitted reflection.
     this.state.pendingWindowStart = null;
     this.state.pendingWindowEnd = null;
     this.state.pendingPromptEventId = null;
     await this.saveState();
   }
 
-  /**
-   * "Later" snooze: hold back the next check-in for a delay-from-now window
-   * (the Due/Google Calendar snooze pattern). Dev mode snoozes 60s so the flow
-   * stays testable; production snoozes 15 minutes.
-   */
   public async snooze(seconds?: number) {
     const snoozeSec = seconds ?? (this.config.devMode ? 60 : 15 * 60);
     const until = Date.now() + snoozeSec * 1000;
@@ -254,67 +347,47 @@ export class ReflectionEngine {
   }
 
   public async forceTrigger() {
-    await this.triggerNotification(Date.now(), true);
+    await this.ready;
+    return this.triggerNotification(Date.now());
   }
 
   private isWithinSleepSchedule(nowMs: number): boolean {
     if (!this.config.sleepScheduleEnabled) return false;
-    try {
-      const now = new Date(nowMs);
-      const [startH, startM] = (this.config.sleepStart || "23:00").split(":").map(Number);
-      const [endH, endM] = (this.config.sleepEnd || "07:00").split(":").map(Number);
-      const currentMinutes = now.getHours() * 60 + now.getMinutes();
-      const startMinutes = (startH ?? 23) * 60 + (startM ?? 0);
-      const endMinutes = (endH ?? 7) * 60 + (endM ?? 0);
-
-      if (startMinutes <= endMinutes) {
-        return currentMinutes >= startMinutes && currentMinutes < endMinutes;
-      }
-      return currentMinutes >= startMinutes || currentMinutes < endMinutes;
-    } catch {
-      return false;
-    }
+    return isWithinQuietWindow(
+      nowMs,
+      this.config.sleepStart || "23:58",
+      this.config.sleepEnd || "08:00",
+      this.config.timezone,
+    );
   }
 
   private async handleTick(activityState: ActivityState, dtMs: number, now: number) {
     if (!this.loaded) return;
-    if (this.config.checkInsPaused) return;
+    if (!this.config.periodicRemindersEnabled) return;
 
     if (this.isWithinSleepSchedule(now)) {
-      // During sleep schedule, do not accumulate time, and do not trigger.
       this.previousActivityState = activityState;
       return;
     }
 
-    // If a focus session is active and suppression is enabled, do not accumulate periodic time and do not trigger!
-    if (this.config.suppressCheckInsDuringFocus !== false) {
-      const focusActive = await this.isFocusSessionActive(true);
-      if (focusActive) {
-        this.previousActivityState = activityState;
-        this.state.activeTimeMs = 0; // Clear accumulated time so check-in does not fire during or immediately after focus
-        return;
-      }
+    if (await this.isFocusSessionActive()) {
+      this.previousActivityState = activityState;
+      this.state.activeTimeMs = 0;
+      return;
     }
 
-    // Accumulate active time
     if (activityState === "ACTIVE") {
-      this.state.activeTimeMs += dtMs;
+      // Bound any anomalous dt step (e.g. wakeup lag) so we never burst
+      this.state.activeTimeMs += Math.min(dtMs, 5_000);
     }
 
     const requiredMs = this.config.devMode
       ? Math.max(3000, (this.config.devIntervalSeconds || 10) * 1000)
-      : 50 * 60 * 1000; // 50 minutes
+      : 50 * 60 * 1000;
 
-    // 1. Direct active time threshold trigger:
-    // When active work reaches the required cadence (e.g. 10s in dev mode, 50m in prod),
-    // trigger check-in directly!
     if (this.state.activeTimeMs >= requiredMs) {
       await this.evaluateEligibility(now);
-    } 
-    // 2. Opportunistic pause trigger:
-    // If the user steps away (ACTIVE -> IDLE) after accumulating a substantial block of work
-    // (at least 25 minutes in prod, or requiredMs in dev mode), prompt for check-in!
-    else if (this.previousActivityState === "ACTIVE" && activityState === "IDLE") {
+    } else if (this.previousActivityState === "ACTIVE" && activityState === "IDLE") {
       const pauseThresholdMs = this.config.devMode ? requiredMs : 25 * 60 * 1000;
       if (this.state.activeTimeMs >= pauseThresholdMs) {
         await this.evaluateEligibility(now);
@@ -323,8 +396,7 @@ export class ReflectionEngine {
 
     this.previousActivityState = activityState;
 
-    // Periodically save state (every 30 seconds)
-    if (now % 30000 < 1000) {
+    if (now % 30_000 < 1_000) {
       void this.saveState();
     }
   }
@@ -333,119 +405,54 @@ export class ReflectionEngine {
     if (this.state.cooldownUntil && now < this.state.cooldownUntil) {
       return;
     }
-
-    if (this.config.suppressCheckInsDuringFocus !== false) {
-      const focusActive = await this.isFocusSessionActive(true);
-      if (focusActive) {
-        this.state.activeTimeMs = 0;
-        return;
-      }
+    if (this.isWithinSleepSchedule(now)) {
+      return;
     }
-
-    await this.triggerNotification(now, false);
+    await this.triggerNotification(now);
   }
 
-  private lastApiFocusCheckMs = 0;
-  private cachedApiFocusResult = false;
-
-  public clearFocusCache() {
-    this.lastApiFocusCheckMs = 0;
-    this.cachedApiFocusResult = false;
+  public async isFocusSessionActive(): Promise<boolean> {
+    const { focusGuard } = await import("./focus-guard");
+    await focusGuard.ready();
+    return focusGuard.isSessionActive();
   }
 
-  public async isFocusSessionActive(allowApiFetch = true): Promise<boolean> {
-    try {
-      const { focusGuard } = await import("./focus-guard");
-      if (focusGuard.isSessionActive()) {
-        return true;
-      }
-    } catch {}
-
-    try {
-      if (typeof chrome !== "undefined" && chrome.storage?.local) {
-        const stored = await chrome.storage.local.get("productivehix_active_focus_session");
-        const s = stored["productivehix_active_focus_session"];
-        if (s && !s.endedAt) {
-          import("./focus-guard").then(({ focusGuard }) => {
-            if (!focusGuard.isSessionActive()) {
-              focusGuard.setSession(s);
-            }
-          }).catch(() => {});
-          return true;
-        }
-      }
-    } catch {}
-
-    const now = Date.now();
-    if (allowApiFetch && now - this.lastApiFocusCheckMs >= 3000) {
-      this.lastApiFocusCheckMs = now;
-      try {
-        const { apiClient } = await import("../api/client");
-        const session = await apiClient.getActiveSession();
-        if (session && !session.endedAt) {
-          this.cachedApiFocusResult = true;
-          const { focusGuard } = await import("./focus-guard");
-          focusGuard.setSession(session);
-          return true;
-        } else {
-          this.cachedApiFocusResult = false;
-        }
-      } catch {
-        this.cachedApiFocusResult = false;
-      }
-    }
-
-    return this.cachedApiFocusResult;
-  }
-
-  private async triggerNotification(now: number, force: boolean) {
-    if (this.isTriggering) return;
+  private async triggerNotification(now: number): Promise<boolean> {
+    if (this.isTriggering) return false;
     this.isTriggering = true;
 
     try {
-      if (this.config.suppressCheckInsDuringFocus !== false) {
-        const focusActive = await this.isFocusSessionActive(true);
-        if (focusActive) {
-          console.log("[ReflectionEngine] Blocked notification because a focus session is active.");
-          this.state.activeTimeMs = 0;
-          return;
-        }
+      if (await this.isFocusSessionActive()) {
+        this.state.activeTimeMs = 0;
+        return false;
       }
 
-      const activeMinutes = Math.max(1, Math.round(this.state.activeTimeMs / 60000));
+      const activeMinutes = Math.max(1, Math.round(this.state.activeTimeMs / 60_000));
 
-      const notifId = await showCheckInNotification({
+      await showCheckInNotification({
         activeMinutes,
-        isAwayReview: false
+        isAwayReview: false,
       });
-      console.log("[ReflectionEngine] Native notification dispatched successfully:", notifId);
 
-      // Reset accumulators and set cooldown
       this.state.activeTimeMs = 0;
       this.state.lastNotificationSentAt = now;
-      // The engine's real tracked interval for the pending reflection:
-      // from the last completed check-in (the beginning of the
-      // accumulation it just counted) until the prompt moment. When
-      // nothing has ever been completed there is no tracked start — the
-      // window stays null and the reflection records as a point event.
       this.state.pendingWindowEnd = now;
       this.state.pendingWindowStart = this.state.lastCompletedCheckInAt;
-      // Deliver the prompt lifecycle record (rule 6 + DR-5): a skipped or
-      // answered prompt counts in the denominator honestly. Delivery is
-      // best-effort — offline, the reflection saves uncorrelated.
       this.state.pendingPromptEventId = await this.deliverPeriodicPrompt();
-      
-      const intervalSec = this.config.devMode ? (this.config.devIntervalSeconds || 10) : 50 * 60;
-      const cooldownMs = this.config.devMode ? 2000 : Math.min(15 * 60 * 1000, intervalSec * 1000);
+
+      const intervalSec = this.config.devMode
+        ? Math.max(5, this.config.devIntervalSeconds || 10)
+        : 50 * 60;
+      const cooldownMs = this.config.devMode ? 2_000 : Math.min(15 * 60 * 1000, intervalSec * 1000);
       this.state.cooldownUntil = now + cooldownMs;
 
-      // Update config so UI timer immediately resets to full countdown
       this.config.checkInCooldownUntil = new Date(this.state.cooldownUntil).toISOString();
       this.config.nextTriggerAt = now + intervalSec * 1000;
       this.config.activeSecondsInWindow = 0;
       await chrome.storage.local.set({ [SCHEDULER_STORAGE_KEY]: this.config });
 
       await this.saveState();
+      return true;
     } finally {
       this.isTriggering = false;
     }
@@ -461,11 +468,6 @@ export class ReflectionEngine {
     }
   }
 
-  /**
-   * Popup exit without an answer: the delivered prompt resolves SKIPPED and
-   * the engine's pending context is consumed — a later unrelated reflection
-   * can never re-correlate to it.
-   */
   public async skipPendingPrompt() {
     const id = this.state.pendingPromptEventId;
     this.state.pendingPromptEventId = null;
@@ -477,8 +479,7 @@ export class ReflectionEngine {
         const { apiClient } = await import("../api/client");
         await apiClient.resolvePromptEvent(id, { resolution: "SKIPPED" });
       } catch {
-        // Offline skip: the prompt stays as delivered on the server; the
-        // engine context is already cleared so no stale correlation remains.
+        // Offline skip
       }
     }
   }

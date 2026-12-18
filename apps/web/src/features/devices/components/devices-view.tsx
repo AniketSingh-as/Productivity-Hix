@@ -1,41 +1,52 @@
 "use client";
 
-import { useState } from "react";
-import { motion } from "framer-motion";
+import React, { useState } from "react";
 import {
-  Laptop,
+  AlertCircle,
+  CheckCircle2,
+  Database,
   Globe,
+  Laptop,
+  Radio,
   RefreshCw,
   ShieldCheck,
-  CheckCircle2,
-  AlertCircle,
   Terminal,
-  Database,
-  Radio,
+  Trash2,
 } from "lucide-react";
-import { useLiveTelemetry, syncActivity } from "@features/timeline";
+import { getWebSocketBaseUrl } from "@shared/api/client";
+import { PageContainer } from "@shared/components/layout";
+import { syncActivity, useLiveTelemetry } from "@features/timeline";
+import { useAuthDevices, useRevokeDeviceMutation } from "@features/settings";
 import { verifyDeviceCode } from "../api/client";
 
-const container = {
-  hidden: { opacity: 0 },
-  show: { opacity: 1, transition: { staggerChildren: 0.05 } },
-};
-const item = {
-  hidden: { opacity: 0, y: 10 },
-  show: { opacity: 1, y: 0, transition: { duration: 0.3 } },
-};
+function formatSeenAt(iso: string | null): string {
+  if (!iso) return "No upload recorded yet";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "Unknown";
+  return d.toLocaleString();
+}
 
 export function DevicesView() {
   const telemetry = useLiveTelemetry();
+  const devicesQuery = useAuthDevices();
+  const revokeDevice = useRevokeDeviceMutation();
+
   const [pairingCode, setPairingCode] = useState("");
   const [pairingLoading, setPairingLoading] = useState(false);
   const [pairingSuccess, setPairingSuccess] = useState(false);
   const [pairingError, setPairingError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [revokingKey, setRevokingKey] = useState<string | null>(null);
+  const [revokeError, setRevokeError] = useState<string | null>(null);
 
   const isConnected = telemetry.connected;
   const isRecentlyActive =
     telemetry.secondsAgo !== null && telemetry.secondsAgo < 15;
+
+  const desktopDevices = devicesQuery.data?.desktopDevices ?? [];
+  const browserInstallations = devicesQuery.data?.browserInstallations ?? [];
+  const hasDesktopConnected = desktopDevices.length > 0;
+  const hasBrowserConnected = browserInstallations.length > 0;
 
   const handlePair = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -45,6 +56,7 @@ export function DevicesView() {
     try {
       await verifyDeviceCode(pairingCode.trim().toUpperCase());
       setPairingSuccess(true);
+      void devicesQuery.refetch();
     } catch (err: unknown) {
       const msg =
         err instanceof Error
@@ -60,184 +72,254 @@ export function DevicesView() {
     setSyncing(true);
     try {
       await syncActivity();
+      void devicesQuery.refetch();
     } catch {
-      // Handled
+      // Non-fatal
     } finally {
       setSyncing(false);
     }
   };
 
+  const handleRevoke = async (kind: "desktop" | "browser", id: string) => {
+    const key = `${kind}:${id}`;
+    setRevokingKey(key);
+    setRevokeError(null);
+    try {
+      await revokeDevice.mutateAsync({ kind, id });
+    } catch (err) {
+      setRevokeError(
+        err instanceof Error ? err.message : "Could not revoke device authorization.",
+      );
+    } finally {
+      setRevokingKey(null);
+    }
+  };
+
   return (
-    <motion.div
-      variants={container}
-      initial="hidden"
-      animate="show"
-      className="space-y-8"
-    >
+    <PageContainer maxWidth="content" className="space-y-8 pb-12">
       {/* Header */}
-      <motion.div variants={item}>
-        <h1 className="text-2xl font-semibold text-text-primary tracking-tight">Devices</h1>
-        <p className="text-sm text-text-secondary mt-1">
-          Collectors & Diagnostics
+      <header className="pb-4 border-b border-border-subtle">
+        <h1 className="text-[28px] leading-[1.2] font-semibold tracking-tight text-text-primary">
+          Devices
+        </h1>
+        <p className="text-[14px] text-text-secondary mt-1">
+          Authorized collectors, heartbeat telemetry, and pairing diagnostics
         </p>
-      </motion.div>
+      </header>
+
+      {revokeError && (
+        <div
+          role="alert"
+          className="rounded-[8px] border border-[var(--color-danger)]/30 bg-[var(--color-danger-subtle)] px-4 py-3 text-[13px] text-[var(--color-danger)]"
+        >
+          {revokeError}
+        </div>
+      )}
 
       {/* 2-Column Grid */}
       <div className="grid grid-cols-12 gap-6">
-        {/* Left Column: Device Cards & Pairing (6 cols) */}
+        {/* Left Column: Paired Desktop & Extension Sources + Pairing */}
         <div className="col-span-12 lg:col-span-6 space-y-6">
-          {/* Desktop Agent Card */}
-          <motion.div
-            variants={item}
-            className="bg-bg-card border border-border-subtle rounded-2xl p-6 space-y-4 shadow-xs"
-          >
+          {/* Desktop Agents */}
+          <section className="bg-bg-card border border-border-subtle rounded-[8px] p-5 space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-lg bg-bg-secondary border border-border-subtle flex items-center justify-center text-accent-default">
-                  <Laptop size={16} />
+                <div className="w-8 h-8 rounded-[8px] bg-bg-secondary border border-border-subtle flex items-center justify-center text-[var(--accent-default)]">
+                  <Laptop size={16} aria-hidden="true" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-semibold text-text-primary">
-                    Windows Desktop Bridge
-                  </h3>
-                  <p className="text-[11px] text-text-tertiary">
-                    ActivityWatch Native Collector
+                  <h2 className="text-[15px] font-semibold text-text-primary">
+                    Desktop Collectors
+                  </h2>
+                  <p className="text-[12px] text-text-secondary">
+                    Paired native desktop agents
                   </p>
                 </div>
               </div>
-              <span
-                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                  isRecentlyActive
-                    ? "bg-bg-secondary text-text-primary border border-border-strong"
-                    : "bg-amber-500/10 text-amber-500 dark:text-amber-400 border border-amber-500/20"
-                }`}
-              >
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-[6px] text-[12px] font-medium border border-border-default bg-bg-secondary text-text-primary">
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
-                    isRecentlyActive
-                      ? "bg-text-primary animate-pulse"
-                      : "bg-amber-500 dark:bg-amber-400"
+                    hasDesktopConnected && isRecentlyActive
+                      ? "bg-[var(--color-truth-observation)]"
+                      : "bg-text-muted"
                   }`}
                 />
-                {isRecentlyActive ? "CONNECTED" : "IDLE"}
+                {!hasDesktopConnected
+                  ? "None paired"
+                  : isRecentlyActive
+                  ? "Live"
+                  : isConnected
+                  ? "Idle"
+                  : "Disconnected"}
               </span>
             </div>
 
-            {/* Specs Grid */}
-            <div className="rounded-xl bg-bg-secondary border border-border-subtle p-4 space-y-2 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="text-text-secondary">Local AW Server</span>
-                <span className="font-mono text-text-primary">
-                  http://127.0.0.1:5600
+            {devicesQuery.isError ? (
+              <div className="text-[13px] text-[var(--color-danger)] flex items-center justify-between">
+                <span>Could not load paired desktop collectors.</span>
+                <button
+                  type="button"
+                  onClick={() => void devicesQuery.refetch()}
+                  className="underline font-medium"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : desktopDevices.length === 0 ? (
+              <p className="text-[13px] text-text-secondary">
+                No desktop agent is paired with this account yet.
+              </p>
+            ) : (
+              <div className="divide-y divide-border-subtle border-t border-b border-border-subtle">
+                {desktopDevices.map((d) => (
+                  <div key={d.id} className="py-3 flex items-center justify-between gap-3 text-[13px]">
+                    <div className="min-w-0">
+                      <p className="font-medium text-text-primary truncate">
+                        {d.name} ({d.platform})
+                      </p>
+                      <p className="text-[12px] text-text-secondary truncate">
+                        {d.osVersion ? `${d.osVersion} · ` : ""}Last seen: {formatSeenAt(d.lastActiveAt)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={revokingKey === `desktop:${d.id}`}
+                      onClick={() => void handleRevoke("desktop", d.id)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] border border-border-default text-[12px] text-text-secondary hover:text-[var(--color-danger)] hover:border-[var(--color-danger)]/40 disabled:opacity-50 shrink-0"
+                    >
+                      <Trash2 size={12} aria-hidden="true" />
+                      <span>Revoke</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="rounded-[8px] bg-bg-secondary border border-border-subtle p-3.5 space-y-2 text-[12px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-text-secondary">Current Foreground App</span>
+                <span className="font-mono text-text-primary truncate max-w-[220px]">
+                  {telemetry.activeApp || "None observed"}
                 </span>
               </div>
-              <div className="flex items-center justify-between">
-                <span className="text-text-secondary">Discovered Buckets</span>
-                <span className="font-mono text-accent-default">window, afk, input</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-text-secondary">Last Sync</span>
-                <span className="font-mono text-text-tertiary">
-                  {telemetry.secondsAgo !== null
-                    ? `${telemetry.secondsAgo}s ago`
-                    : "Awaiting sync"}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-text-secondary">Presentation Stream</span>
-                <span className="font-mono text-accent-default">
-                  {isConnected ? "Connected (:5000/ws)" : "Disconnected"}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-text-secondary">Realtime Socket</span>
+                <span className="font-mono text-[var(--accent-default)] truncate max-w-[220px]">
+                  {isConnected ? getWebSocketBaseUrl() : "Disconnected"}
                 </span>
               </div>
             </div>
 
-            <div className="flex items-center justify-between pt-2 border-t border-border-subtle">
+            <div className="flex items-center justify-between pt-1">
               <button
+                type="button"
                 onClick={handleManualSync}
                 disabled={syncing}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-border-default bg-bg-secondary px-3 py-1.5 text-xs font-medium text-text-secondary hover:text-text-primary hover:bg-bg-tertiary transition-colors disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-[8px] border border-border-default bg-bg-secondary px-3 py-1.5 text-[13px] font-medium text-text-primary hover:bg-bg-tertiary disabled:opacity-50"
               >
                 <RefreshCw
-                  size={12}
+                  size={13}
                   className={syncing ? "animate-spin" : ""}
+                  aria-hidden="true"
                 />
                 Force Resync
               </button>
-              <span className="text-[11px] text-text-tertiary font-mono">
-                Desktop Agent v0.2.0
+              <span className="text-[12px] text-text-secondary font-mono tabular-nums">
+                {telemetry.secondsAgo !== null
+                  ? `Last heartbeat ${telemetry.secondsAgo}s ago`
+                  : "Awaiting heartbeat"}
               </span>
             </div>
-          </motion.div>
+          </section>
 
-          {/* Browser Extension Card */}
-          <motion.div
-            variants={item}
-            className="bg-bg-card border border-border-subtle rounded-2xl p-6 space-y-4 shadow-xs"
-          >
+          {/* Browser Extensions */}
+          <section className="bg-bg-card border border-border-subtle rounded-[8px] p-5 space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-lg bg-bg-secondary border border-border-subtle flex items-center justify-center text-text-secondary">
-                  <Globe size={16} />
+                <div className="w-8 h-8 rounded-[8px] bg-bg-secondary border border-border-subtle flex items-center justify-center text-text-secondary">
+                  <Globe size={16} aria-hidden="true" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-semibold text-text-primary">
-                    Browser Telemetry
-                  </h3>
-                  <p className="text-[11px] text-text-tertiary">
-                    ProductiveHix Extension (Exclusive Browser Collector)
+                  <h2 className="text-[15px] font-semibold text-text-primary">
+                    Browser Extensions
+                  </h2>
+                  <p className="text-[12px] text-text-secondary">
+                    Paired ProductiveHix browser collectors
                   </p>
                 </div>
               </div>
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-bg-secondary text-text-primary border border-border-strong">
-                <span className="h-1.5 w-1.5 rounded-full bg-text-primary animate-pulse" />
-                STREAMING
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-[6px] text-[12px] font-medium border border-border-default bg-bg-secondary text-text-primary">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    hasBrowserConnected ? "bg-[var(--color-truth-observation)]" : "bg-text-muted"
+                  }`}
+                />
+                {hasBrowserConnected ? `${browserInstallations.length} paired` : "None paired"}
               </span>
             </div>
 
-            <div className="rounded-xl bg-bg-secondary border border-border-subtle p-4 space-y-2 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="text-text-secondary">Active Source</span>
-                <span className="font-mono text-text-primary">
-                  Browser Extension (HTTPS Direct)
+            {browserInstallations.length === 0 ? (
+              <p className="text-[13px] text-text-secondary">
+                No browser extension installation paired yet.
+              </p>
+            ) : (
+              <div className="divide-y divide-border-subtle border-t border-b border-border-subtle">
+                {browserInstallations.map((b) => (
+                  <div key={b.id} className="py-3 flex items-center justify-between gap-3 text-[13px]">
+                    <div className="min-w-0">
+                      <p className="font-medium text-text-primary truncate">
+                        {b.browser} extension <span className="font-mono text-[12px]">v{b.version}</span>
+                      </p>
+                      <p className="text-[12px] text-text-secondary truncate">
+                        Last seen: {formatSeenAt(b.lastSeenAt)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={revokingKey === `browser:${b.id}`}
+                      onClick={() => void handleRevoke("browser", b.id)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] border border-border-default text-[12px] text-text-secondary hover:text-[var(--color-danger)] hover:border-[var(--color-danger)]/40 disabled:opacity-50 shrink-0"
+                    >
+                      <Trash2 size={12} aria-hidden="true" />
+                      <span>Revoke</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="rounded-[8px] bg-bg-secondary border border-border-subtle p-3.5 space-y-2 text-[12px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-text-secondary">Live Observed Domain</span>
+                <span className="font-mono text-[var(--accent-default)] truncate max-w-[220px]">
+                  {telemetry.activeDomain || "No browser activity in live stream"}
                 </span>
               </div>
-              <div className="flex items-center justify-between">
-                <span className="text-text-secondary">Live Active Tab</span>
-                <span className="font-mono text-accent-default truncate max-w-[200px]">
-                  {telemetry.activeDomain || "chatgpt.com"}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-text-secondary">Privacy Filter</span>
-                <span className="font-mono text-text-tertiary">
-                  Domain & Title sanitization active
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-text-secondary">URL Query Handling</span>
+                <span className="text-text-primary">
+                  Query parameters omitted; paths/titles require collector opt-out
                 </span>
               </div>
             </div>
-          </motion.div>
+          </section>
 
           {/* Desktop Bridge Pairing */}
-          <motion.div
-            variants={item}
-            className="bg-bg-card border border-border-subtle rounded-2xl p-6 space-y-3.5 shadow-xs"
-          >
+          <section className="bg-bg-card border border-border-subtle rounded-[8px] p-5 space-y-3.5">
             <div className="flex items-center gap-2">
-              <ShieldCheck size={16} className="text-accent-default" />
-              <h3 className="text-sm font-semibold text-text-primary">
-                Pair New Desktop Bridge
-              </h3>
+              <ShieldCheck size={16} className="text-[var(--accent-default)]" aria-hidden="true" />
+              <h2 className="text-[15px] font-semibold text-text-primary">
+                Pair New Desktop Collector
+              </h2>
             </div>
-            <p className="text-xs text-text-secondary leading-relaxed">
-              Enter the authorization code displayed in your Windows terminal
-              bridge to securely link telemetry.
+            <p className="text-[13px] text-text-secondary leading-relaxed">
+              Enter the authorization code displayed by your desktop collector to link its telemetry to your account.
             </p>
 
             {pairingSuccess ? (
-              <div className="flex items-center gap-2 p-3 rounded-xl bg-bg-secondary text-text-primary border border-border-strong text-xs">
-                <CheckCircle2 size={14} />
-                <span>
-                  Device authorized successfully! Telemetry stream verified.
-                </span>
+              <div className="flex items-center gap-2 p-3 rounded-[8px] bg-bg-secondary text-text-primary border border-border-strong text-[13px]">
+                <CheckCircle2 size={15} aria-hidden="true" />
+                <span>Device authorized. Telemetry stream registered.</span>
               </div>
             ) : (
               <form
@@ -247,139 +329,104 @@ export function DevicesView() {
                 <input
                   type="text"
                   value={pairingCode}
-                  onChange={(e) =>
-                    setPairingCode(e.target.value.toUpperCase())
-                  }
+                  onChange={(e) => setPairingCode(e.target.value.toUpperCase())}
                   placeholder="PHIX-XXXX"
                   maxLength={10}
-                  className="flex-1 rounded-xl border border-border-default bg-bg-secondary px-3 py-2 font-mono text-xs tracking-wider text-text-primary outline-none focus:border-accent-default transition-colors uppercase"
+                  aria-label="Device pairing code"
+                  className="flex-1 rounded-[8px] border border-border-default bg-bg-secondary px-3 py-2 font-mono text-[13px] tracking-wider text-text-primary outline-none focus:border-[var(--accent-default)] uppercase"
                 />
                 <button
                   type="submit"
                   disabled={pairingLoading || !pairingCode.trim()}
-                  className="rounded-xl bg-accent-default px-4 py-2 text-xs font-semibold text-white hover:bg-accent-hover transition-colors disabled:opacity-50 shadow-xs cursor-pointer"
+                  className="rounded-[8px] bg-[var(--accent-cta)] text-[var(--accent-foreground)] px-4 py-2 text-[13px] font-medium hover:opacity-90 disabled:opacity-50"
                 >
-                  {pairingLoading ? "Verifying..." : "Authorize Device"}
+                  {pairingLoading ? "Verifying…" : "Authorize Device"}
                 </button>
               </form>
             )}
 
             {pairingError && (
-              <div className="flex items-center gap-2 text-xs text-error">
-                <AlertCircle size={14} />
+              <div className="flex items-center gap-2 text-[13px] text-[var(--color-danger)]">
+                <AlertCircle size={14} aria-hidden="true" />
                 <span>{pairingError}</span>
               </div>
             )}
-          </motion.div>
+          </section>
         </div>
 
-        {/* Right Column: Live Event Stream & Telemetry Diagnostics (6 cols) */}
+        {/* Right Column: Live Event Stream & Verified Pipeline */}
         <div className="col-span-12 lg:col-span-6 space-y-6">
-          {/* Real-time Ingestion Stream */}
-          <motion.div
-            variants={item}
-            className="bg-bg-card border border-border-subtle rounded-2xl p-6 space-y-4 shadow-xs"
-          >
+          <section className="bg-bg-card border border-border-subtle rounded-[8px] p-5 space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <Terminal size={15} className="text-accent-default" />
-                <h3 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
-                  Live Telemetry Ingestion Stream
-                </h3>
+                <Terminal size={15} className="text-[var(--accent-default)]" aria-hidden="true" />
+                <h2 className="text-[14px] font-semibold text-text-primary">
+                  Recent Realtime Stream (Session Buffer)
+                </h2>
               </div>
-              <div className="flex items-center gap-2 text-[10px] text-text-tertiary font-mono">
-                <Radio
-                  size={12}
-                  className={
-                    isConnected
-                      ? "text-text-primary animate-pulse"
-                      : "text-text-tertiary"
-                  }
-                />
-                <span>{telemetry.eventCount} events buffered</span>
+              <div className="flex items-center gap-2 text-[12px] text-text-secondary font-mono tabular-nums">
+                <Radio size={12} aria-hidden="true" />
+                <span>{telemetry.eventCount} events</span>
               </div>
             </div>
 
-            {/* Event Feed */}
-            <div className="rounded-xl bg-bg-inset border border-border-subtle p-3 space-y-2 max-h-[380px] overflow-y-auto font-mono text-[11px]">
+            <div className="rounded-[8px] bg-bg-default border border-border-subtle p-3 space-y-2 max-h-[380px] overflow-y-auto font-mono text-[12px]">
               {telemetry.recentEvents.length > 0 ? (
                 telemetry.recentEvents.map((ev) => (
                   <div
                     key={ev.id}
-                    className="p-2.5 rounded-lg bg-bg-card border border-border-subtle flex flex-col gap-1 text-text-secondary"
+                    className="p-2.5 rounded-[6px] bg-bg-card border border-border-subtle flex flex-col gap-1 text-text-secondary"
                   >
-                    <div className="flex items-center justify-between text-[10px]">
-                      <span className="text-accent-default font-semibold">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-[var(--accent-default)] font-semibold">
                         [{ev.source}:{ev.type}]
                       </span>
-                      <span className="text-text-tertiary">
-                        {new Date(ev.timestamp).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true })}
+                      <span className="text-text-muted tabular-nums">
+                        {new Date(ev.timestamp).toLocaleTimeString([], {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                          second: "2-digit",
+                          hour12: false,
+                        })}
                       </span>
                     </div>
                     <span className="text-text-primary truncate font-medium">
                       {ev.title}
                     </span>
-                    {Boolean(ev.raw) && typeof ev.raw === "object" ? (
-                      <div className="text-[10px] text-text-tertiary truncate pt-0.5 border-t border-border-subtle">
-                        {JSON.stringify(ev.raw)}
-                      </div>
-                    ) : null}
                   </div>
                 ))
               ) : (
-                <div className="p-8 text-center text-text-tertiary text-xs space-y-1">
-                  <p>
-                    Awaiting incoming telemetry batches from desktop bridge...
-                  </p>
-                  <p className="text-[10px] text-text-tertiary/70">
-                    Events will stream in real-time as you switch applications.
-                  </p>
+                <div className="p-6 text-center text-text-secondary text-[13px] space-y-1">
+                  <p>No realtime telemetry events received in this tab yet.</p>
                 </div>
               )}
             </div>
+          </section>
 
-            <div className="flex items-center justify-between text-[11px] text-text-tertiary pt-1">
-              <span>Presentation: WebSocket JSON | Ingestion: HTTPS Batch</span>
-              <span className="text-text-primary font-medium">
-                Durable Local Queue
-              </span>
-            </div>
-          </motion.div>
-
-          {/* Architecture Card */}
-          <motion.div
-            variants={item}
-            className="bg-bg-card border border-border-subtle rounded-2xl p-6 space-y-3 shadow-xs"
-          >
+          <section className="bg-bg-card border border-border-subtle rounded-[8px] p-5 space-y-3">
             <div className="flex items-center gap-2">
-              <Database size={15} className="text-accent-default" />
-              <h3 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
-                Storage & Pipeline Topology
-              </h3>
+              <Database size={15} className="text-[var(--accent-default)]" aria-hidden="true" />
+              <h2 className="text-[14px] font-semibold text-text-primary">
+                Verified Ingestion &amp; Storage Topology
+              </h2>
             </div>
-            <div className="space-y-2 text-xs text-text-secondary">
-              <div className="flex justify-between p-3 rounded-xl bg-bg-secondary border border-border-subtle">
-                <span className="text-text-secondary">Telemetry Engine</span>
-                <span className="text-text-primary font-medium">
-                  ActivityWatch REST (:5600)
-                </span>
+            <div className="divide-y divide-border-subtle text-[13px]">
+              <div className="py-2.5 flex justify-between gap-2">
+                <span className="text-text-secondary">Batch Ingestion</span>
+                <span className="text-text-primary font-medium">HTTPS JSON (/api/telemetry/batch)</span>
               </div>
-              <div className="flex justify-between p-3 rounded-xl bg-bg-secondary border border-border-subtle">
-                <span className="text-text-secondary">Analytical Storage</span>
-                <span className="text-text-primary font-medium">
-                  DuckDB OLAP Columns
-                </span>
-              </div>
-              <div className="flex justify-between p-3 rounded-xl bg-bg-secondary border border-border-subtle">
+              <div className="py-2.5 flex justify-between gap-2">
                 <span className="text-text-secondary">Source of Truth</span>
-                <span className="text-text-primary font-medium">
-                  PostgreSQL (Relational)
-                </span>
+                <span className="text-text-primary font-medium">PostgreSQL via Prisma</span>
+              </div>
+              <div className="py-2.5 flex justify-between gap-2">
+                <span className="text-text-secondary">Analytical Store</span>
+                <span className="text-text-primary font-mono text-[12px]">DuckDB (data/analytics.duckdb)</span>
               </div>
             </div>
-          </motion.div>
+          </section>
         </div>
       </div>
-    </motion.div>
+    </PageContainer>
   );
 }

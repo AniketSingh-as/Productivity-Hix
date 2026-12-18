@@ -239,3 +239,18 @@ test("prompt delivery failure degrades to an uncorrelated reflection, not a fail
     restoreFetch();
   }
 });
+
+test("a saved developer cadence does not enable automatic reminders after upgrading", async () => {
+  const schedulerKey = "productivehix_scheduler_state";
+  memoryStorage[schedulerKey] = { devMode: true, devIntervalSeconds: 60, checkInsPaused: false };
+  memoryStorage[STORAGE_KEY] = { activeTimeMs: 60_000 };
+  const engine = await loadFreshEngine("legacy-cadence");
+  await (engine as any).ready;
+  const before = notificationCounter;
+  for (let minute = 0; minute < 3; minute++) {
+    await (engine as any).handleTick("ACTIVE", 60_000, Date.now() + minute * 60_000);
+  }
+  assert.equal(engine.getSchedulerStatus().checkInsPaused, true);
+  assert.equal(notificationCounter, before);
+  delete memoryStorage[schedulerKey];
+});

@@ -23,6 +23,7 @@ import type { DomainEventEnvelope } from '@repo/types';
 import { InMemoryLockProvider, type IdempotencyProvider } from '../base/idempotency';
 import { TimelineWorker } from '../timeline/timeline-worker';
 import { PatternWorker } from '../pattern/pattern-worker';
+import { PrismaPatternDataProvider } from '../pattern/prisma-provider';
 import {
   type WorkerMetricsCollector,
   noopMetricsCollector,
@@ -151,7 +152,12 @@ export class OutboxPublisher {
   }
 
   private getPatternWorker(): PatternWorker {
-    if (!this.patternWorker) this.patternWorker = new PatternWorker(this.db as never);
+    if (!this.patternWorker) {
+      this.patternWorker = new PatternWorker(
+        this.db as never,
+        new PrismaPatternDataProvider(this.db as never),
+      );
+    }
     return this.patternWorker;
   }
 
@@ -597,26 +603,67 @@ export class OutboxPublisher {
       const workJobId = `timeline-materialization__work-${row.id}`;
 
       try {
-        await this.executeTimelineDirectly(workPayload, {
+        const workerResult = await this.executeTimelineDirectly(workPayload, {
           jobId: workJobId,
           correlationId: `work-${row.id}`,
           attempt: (row.attempts ?? 0) + 1,
           maxAttempts: row.maxAttempts ?? 5,
-        });
-        await db.timelineWork.update({
-          where: { id: row.id },
-          data: {
-            status: 'COMPLETED',
-            claimedBy: null,
-            claimExpiresAt: null,
-            lastError: null,
-            updatedAt: new Date(),
-          },
-        });
-        this.metrics.increment('timeline.work_dispatched', {
-          queue: 'timeline-materialization',
-        });
-        done++;
+        }) as { status?: string } | undefined;
+
+        const isSuperseded = workerResult?.status === "SUPERSEDED";
+        if (!isSuperseded) {
+          if (typeof db.timelineWork.updateMany === "function") {
+            await db.timelineWork.updateMany({
+              where: {
+                id: row.id,
+                status: "PROCESSING",
+                claimedBy: this.publisherId,
+                requestedObservationRevision: row.requestedObservationRevision,
+                requestedRuleRevision: row.requestedRuleRevision,
+              },
+              data: {
+                status: "COMPLETED",
+                claimedBy: null,
+                claimExpiresAt: null,
+                lastError: null,
+                updatedAt: new Date(),
+              },
+            });
+          } else {
+            await db.timelineWork.update({
+              where: { id: row.id },
+              data: {
+                status: "COMPLETED",
+                claimedBy: null,
+                claimExpiresAt: null,
+                lastError: null,
+                updatedAt: new Date(),
+              },
+            });
+          }
+          this.metrics.increment("timeline.work_dispatched", {
+            queue: "timeline-materialization",
+          });
+          done++;
+        } else {
+          // Newer work superseded this run — leave PENDING if API already re-queued, or reset claim safely
+          if (typeof db.timelineWork.updateMany === "function") {
+            await db.timelineWork.updateMany({
+              where: {
+                id: row.id,
+                status: "PROCESSING",
+                claimedBy: this.publisherId,
+              },
+              data: {
+                status: "PENDING",
+                claimedBy: null,
+                claimExpiresAt: null,
+                availableAt: new Date(),
+                updatedAt: new Date(),
+              },
+            });
+          }
+        }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         if (isInfrastructureError(err)) {
@@ -757,7 +804,7 @@ export class OutboxPublisher {
     this.isRunning = true;
     this.abortController = new AbortController();
 
-    const scheduleNext = () => {
+    const scheduleNext = (delayMs = this.pollIntervalMs) => {
       if (!this.isRunning) return;
 
       this.pollTimer = setTimeout(async () => {
@@ -771,16 +818,16 @@ export class OutboxPublisher {
           // If we had a full batch, poll again sooner to drain queue
           const delay = processed >= this.batchSize ? 50 : this.pollIntervalMs;
           if (this.isRunning) {
-            scheduleNext();
+            scheduleNext(delay);
           }
         } catch (err) {
           this.activeProcessingPromise = null;
           this.logger?.error('Error in outbox publisher polling loop', err);
           if (this.isRunning) {
-            scheduleNext();
+            scheduleNext(this.pollIntervalMs);
           }
         }
-      }, this.pollIntervalMs);
+      }, delayMs);
     };
 
     scheduleNext();

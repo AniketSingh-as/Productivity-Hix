@@ -1,41 +1,26 @@
 import type { WorkSession } from "@repo/types";
 import { apiClient } from "../api/client";
 import { getSettings, updateSettings } from "../storage/settings";
-import {
-  showFocusTargetNotification,
-  showFocusStartedNotification,
-  showFocusEndedNotification,
-  showFocusGuardTabNotification,
-  showFocusGuardStartupNudge,
-} from "./notifications";
+import { showFocusEndedNotification } from "./notifications";
 
 const EXEMPT_HOSTS = [
   "accounts.google.com",
-  "github.com/login",
   "login.microsoftonline.com",
   "auth0.com",
   "appleid.apple.com",
   "supabase.co",
-  "localhost:5173",
-  "localhost:5000",
-  "localhost:3000",
-  "localhost:4000",
+  "localhost",
   "127.0.0.1",
 ];
 
 export const FOCUS_SESSION_STORAGE_KEY = "productivehix_active_focus_session";
 export const FOCUS_GUARD_ALLOWED_TABS_KEY = "productivehix_focus_guard_allowed_tabs";
-
-/**
- * How long a locally-initiated session end suppresses the matching server
- * broadcast echo (`session:ended`). The popup announces its end intent before
- * the finish API call resolves, while the broadcast can arrive seconds later
- * (or after a WebSocket reconnect), so the window must comfortably cover that.
- */
-export const LOCAL_END_SUPPRESSION_WINDOW_MS = 120_000;
+const LOCAL_END_INTENT_KEY = "productivehix_local_focus_end";
+const LAST_FOCUS_REFLECTION_KEY = "productivehix_last_focus_reflection";
 
 export class FocusGuardManager {
-  private enabled = true;
+  // Opt-in for new installs; restored from explicit stored preference
+  private enabled = false;
   private limit = 3;
   private currentSession: WorkSession | null = null;
   private allowedTabIds = new Set<number>();
@@ -43,459 +28,393 @@ export class FocusGuardManager {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectBackoffMs = 2000;
   private isConnecting = false;
-  private isEnforcing = false;
-  private targetTimer: ReturnType<typeof setTimeout> | null = null;
-  private hasNotifiedTargetSessionId: string | null = null;
-  private hasNotifiedStartupNudgeSessionId: string | null = null;
-  private hasInitializedState = false;
-  /**
-   * The session id whose end was initiated by THIS extension client, plus the
-   * time the intent was announced. Its server broadcast echo must not produce
-   * a focus-ended notification: the popup already navigated to the Reflect
-   * tab (or deliberately fired its own single notification). Single slot is
-   * sufficient because only one focus session can be active at a time.
-   */
-  private suppressedEndedSessionId: string | null = null;
-  private suppressedEndedAtMs = 0;
-
-  /**
-   * Records that this client is ending `sessionId` right now. Must be called
-   * BEFORE the finish API call so the suppression is in place no matter
-   * whether the server broadcast arrives before or after the local ack.
-   */
-  suppressEndedNotificationFor(sessionId: string | null | undefined): void {
-    if (!sessionId) return;
-    this.suppressedEndedSessionId = sessionId;
-    this.suppressedEndedAtMs = Date.now();
-  }
-
-  isEndedNotificationSuppressed(sessionId: string | null | undefined): boolean {
-    if (!sessionId || sessionId !== this.suppressedEndedSessionId) return false;
-    if (Date.now() - this.suppressedEndedAtMs > LOCAL_END_SUPPRESSION_WINDOW_MS) {
-      this.suppressedEndedSessionId = null;
-      this.suppressedEndedAtMs = 0;
-      return false;
-    }
-    return true;
-  }
-
-  /**
-   * Handles a server-broadcast session end. Always clears local focus state;
-   * dispatches the focus-ended notification only for genuinely remote ends
-   * (web/other device/natural completion), never for the echo of a session
-   * this client ended itself and already reflected on.
-   *
-   * @returns true when a focus-ended notification was dispatched.
-   */
-  handleRemoteSessionEnded(payload: {
-    session?: { id?: string } | null;
-    sessionId?: string;
-    discarded?: boolean;
-  }): boolean {
-    const prevSession = this.currentSession;
-    this.setSession(null);
-    this.allowedTabIds.clear();
-    if (prevSession && !payload.discarded) {
-      const endedId = payload.session?.id ?? payload.sessionId ?? prevSession.id;
-      if (this.isEndedNotificationSuppressed(endedId)) {
-        this.suppressedEndedSessionId = null;
-        this.suppressedEndedAtMs = 0;
-        return false;
-      }
-      const taskTitle = prevSession.taskTitle || prevSession.notes || "Focus Block";
-      const elapsedSec = prevSession.durationSeconds ?? 0;
-      const durationMinutes = Math.max(1, Math.round(elapsedSec / 60));
-      void showFocusEndedNotification({
-        taskTitle,
-        durationMinutes,
-      });
-      return true;
-    }
-    return false;
-  }
-
-  hasAuthoritativeState(): boolean {
-    return this.hasInitializedState;
-  }
+  private revision = 0;
+  private guardRevision = 0;
+  private initialization?: Promise<void>;
+  private refresh?: Promise<WorkSession | null>;
+  private tabOperations: Promise<unknown> = Promise.resolve();
 
   getCurrentSession(): WorkSession | null {
     return this.currentSession;
   }
 
   isSessionActive(): boolean {
-    return Boolean(this.currentSession && !this.currentSession.endedAt);
+    return this.currentSession !== null;
   }
 
-  isFocusBlockActive(): boolean {
-    return Boolean(this.currentSession && !this.currentSession.endedAt);
+  private isEnforcing(): boolean {
+    return this.enabled && this.currentSession !== null && !this.currentSession.isPaused;
   }
 
   getConfig(): { enabled: boolean; limit: number } {
     return { enabled: this.enabled, limit: this.limit };
   }
 
-  async updateConfig(config: { enabled?: boolean; limit?: number }): Promise<{ enabled: boolean; limit: number }> {
-    if (typeof config.enabled === "boolean") {
-      this.enabled = config.enabled;
-    }
-    if (typeof config.limit === "number" && config.limit >= 1) {
+  async updateConfig(config: {
+    enabled?: boolean;
+    limit?: number;
+  }): Promise<{ enabled: boolean; limit: number }> {
+    if (typeof config.enabled === "boolean") this.enabled = config.enabled;
+    if (typeof config.limit === "number" && Number.isInteger(config.limit) && config.limit >= 1) {
       this.limit = config.limit;
     }
-    await updateSettings({
-      focusGuardEnabled: this.enabled,
-      focusGuardLimit: this.limit,
+    this.guardRevision++;
+    await updateSettings({ focusGuardEnabled: this.enabled, focusGuardLimit: this.limit });
+    await this.auditExistingTabs();
+    return this.getConfig();
+  }
+
+  ready(): Promise<void> {
+    return (this.initialization ??= this.restoreState());
+  }
+
+  private async restoreState(): Promise<void> {
+    const [settings, stored] = await Promise.all([
+      getSettings(),
+      chrome.storage.local.get([FOCUS_SESSION_STORAGE_KEY, FOCUS_GUARD_ALLOWED_TABS_KEY]),
+    ]);
+    this.enabled = settings.focusGuardEnabled;
+    this.limit = settings.focusGuardLimit;
+    const saved = stored[FOCUS_SESSION_STORAGE_KEY] as WorkSession | undefined;
+    if (saved && !saved.endedAt) {
+      this.currentSession = saved;
+      const allowed = stored[FOCUS_GUARD_ALLOWED_TABS_KEY];
+      if (allowed?.sessionId === saved.id && Array.isArray(allowed.ids)) {
+        this.allowedTabIds = new Set(allowed.ids);
+      } else if (Array.isArray(allowed)) {
+        this.allowedTabIds = new Set(allowed);
+      }
+    }
+    this.updateBadge();
+  }
+
+  init(): Promise<WorkSession | null> {
+    return this.ready().then(() => {
+      void this.connectWebSocket();
+      return this.refreshSession().finally(() => void this.auditExistingTabs());
     });
+  }
 
-    if (this.currentSession && !this.currentSession.isPaused) {
-      this.isEnforcing = this.enabled;
-      if (this.enabled) {
-        void this.auditExistingTabs();
-      }
+  refreshSession(): Promise<WorkSession | null> {
+    if (!this.refresh) {
+      this.refresh = this.reconcileSession().finally(() => {
+        this.refresh = undefined;
+      });
     }
-    return { enabled: this.enabled, limit: this.limit };
+    return this.refresh;
   }
 
-  private persistAllowedTabs(): void {
-    try {
-      if (typeof chrome !== "undefined" && chrome.storage?.local) {
-        void chrome.storage.local.set({ [FOCUS_GUARD_ALLOWED_TABS_KEY]: Array.from(this.allowedTabIds) });
-      }
-    } catch {}
-  }
-
-  private async restoreAllowedTabs(): Promise<void> {
-    try {
-      if (typeof chrome !== "undefined" && chrome.storage?.local) {
-        const stored = await chrome.storage.local.get(FOCUS_GUARD_ALLOWED_TABS_KEY);
-        const saved = stored[FOCUS_GUARD_ALLOWED_TABS_KEY] as number[] | null;
-        if (Array.isArray(saved)) {
-          this.allowedTabIds = new Set(saved.filter((id) => typeof id === "number"));
-        }
-      }
-    } catch {}
-  }
-
-  async init(): Promise<void> {
-    try {
-      const settings = await getSettings();
-      this.enabled = settings.focusGuardEnabled ?? true;
-      this.limit = settings.focusGuardLimit ?? 3;
-    } catch (err) {
-      console.warn("[FOCUS GUARD] Failed to load settings during init:", err);
-    }
-
-    // Immediately restore cached focus session from storage for instantaneous zero-latency awareness
-    try {
-      if (typeof chrome !== "undefined" && chrome.storage?.local) {
-        const stored = await chrome.storage.local.get(FOCUS_SESSION_STORAGE_KEY);
-        const saved = stored[FOCUS_SESSION_STORAGE_KEY] as WorkSession | null;
-        if (saved && !saved.endedAt) {
-          this.currentSession = saved;
-          this.isEnforcing = this.enabled && !saved.isPaused;
-          this.updateBadge();
-        }
-      }
-    } catch {}
-
-    // Restore the working set so an MV3 service-worker restart does not
-    // reshuffle which tabs are allowed (previously allowedTabIds was
-    // memory-only, so the first reload after a restart blocked at random).
-    await this.restoreAllowedTabs();
-
-    await this.refreshSession();
-    this.connectWebSocket();
-    this.setupTabListeners();
-    this.hasInitializedState = true;
-
-    // If a session is active but the working set is empty (fresh profile,
-    // storage cleared, or first run after update), audit now so the limit is
-    // enforced deterministically instead of on the next random tab event.
-    if (this.currentSession && !this.currentSession.isPaused && this.allowedTabIds.size === 0) {
-      void this.auditExistingTabs();
-    }
-  }
-
-  async refreshSession(): Promise<WorkSession | null> {
+  private async reconcileSession(): Promise<WorkSession | null> {
+    await this.ready();
+    const revision = this.revision;
+    const previous = this.currentSession;
     try {
       const session = await apiClient.getActiveSession();
+      if (revision !== this.revision) return this.currentSession;
+      if (previous && previous.id !== session?.id) {
+        const history = await apiClient.getSessionsStartedAt(previous.startedAt);
+        if (revision !== this.revision) return this.currentSession;
+        const ended = history.find((item) => item.id === previous.id && item.endedAt);
+        if (ended) await this.handleRemoteSessionEnded({ session: ended });
+        if (this.currentSession && this.currentSession.id !== previous.id) {
+          return this.currentSession;
+        }
+      }
       this.setSession(session);
-      return session;
     } catch {
-      return null;
+      // Preserve last known session while API is unreachable
     }
+    return this.currentSession;
+  }
+
+  async suppressEndedNotificationFor(sessionId: string): Promise<void> {
+    await chrome.storage.local.set({
+      [LOCAL_END_INTENT_KEY]: { sessionId, expiresAt: Date.now() + 120_000 },
+    });
+  }
+
+  async cancelLocalEnd(sessionId: string): Promise<void> {
+    const stored = await chrome.storage.local.get(LOCAL_END_INTENT_KEY);
+    if (stored[LOCAL_END_INTENT_KEY]?.sessionId === sessionId) {
+      await chrome.storage.local.remove(LOCAL_END_INTENT_KEY);
+    }
+  }
+
+  async handleRemoteSessionEnded(payload: {
+    session?: WorkSession;
+    sessionId?: string;
+    discarded?: boolean;
+  }): Promise<boolean> {
+    const id = payload.session?.id ?? payload.sessionId;
+    if (!id || id !== this.currentSession?.id) return false;
+    this.setSession(null);
+    if (payload.discarded || !payload.session?.endedAt) return false;
+
+    const stored = await chrome.storage.local.get([
+      LOCAL_END_INTENT_KEY,
+      LAST_FOCUS_REFLECTION_KEY,
+      "productivehix_scheduler_state",
+    ]);
+    const local = stored[LOCAL_END_INTENT_KEY];
+    if (local?.sessionId === id && local.expiresAt > Date.now()) return false;
+    if (
+      stored[LAST_FOCUS_REFLECTION_KEY] === id ||
+      stored.productivehix_scheduler_state?.afterFocusReflection === false
+    ) {
+      return false;
+    }
+
+    await chrome.storage.local.set({ [LAST_FOCUS_REFLECTION_KEY]: id });
+    await showFocusEndedNotification(payload.session);
+    return true;
   }
 
   setSession(session: WorkSession | null): void {
-    const isNewActiveSession =
-      Boolean(session && !session.isPaused) &&
-      (!this.currentSession || this.currentSession.id !== session?.id || this.currentSession.isPaused);
-
+    if (session?.endedAt) return;
+    const previous = this.currentSession;
+    const changed = previous?.id !== session?.id;
+    const transition =
+      changed || Boolean(previous?.isPaused) !== Boolean(session?.isPaused);
+    this.revision++;
+    if (transition) this.guardRevision++;
     this.currentSession = session;
-    this.hasInitializedState = true;
+    if (changed) this.allowedTabIds.clear();
+
+    if (session) {
+      void chrome.storage.local.set({ [FOCUS_SESSION_STORAGE_KEY]: session });
+    } else if (previous) {
+      void chrome.storage.local.remove([
+        FOCUS_SESSION_STORAGE_KEY,
+        FOCUS_GUARD_ALLOWED_TABS_KEY,
+      ]);
+    }
+
+    if (!transition) return;
     this.updateBadge();
-
-    // Persist active session synchronously to storage so background service worker restarts know immediately
-    if (typeof chrome !== "undefined" && chrome.storage?.local) {
-      if (session && !session.endedAt) {
-        void chrome.storage.local.set({ [FOCUS_SESSION_STORAGE_KEY]: session });
-      } else {
-        void chrome.storage.local.remove(FOCUS_SESSION_STORAGE_KEY);
-      }
+    void this.auditExistingTabs();
+    if (session && changed) {
+      import("./reflection-engine")
+        .then(({ reflectionEngine }) => reflectionEngine.resetFocusAccumulation())
+        .catch(() => {});
     }
 
-    // Immediately reset reflection engine active work accumulator when focus mode is active
-    if (session && !session.endedAt) {
-      import("./reflection-engine").then(({ reflectionEngine }) => {
-        void reflectionEngine.forceReset();
-      }).catch(() => {});
-    }
+    void chrome.runtime?.sendMessage?.({ type: "session:updated", session }).catch(() => {});
+  }
 
-    // Clear existing target timer / alarm
-    if (this.targetTimer) {
-      clearTimeout(this.targetTimer);
-      this.targetTimer = null;
-    }
-    if (typeof chrome !== "undefined" && chrome.alarms?.clear) {
-      void chrome.alarms.clear("focus-target-alarm");
-    }
-
-    if (!session || session.isPaused) {
-      this.isEnforcing = false;
-      import("./reflection-engine").then(({ reflectionEngine }) => {
-        reflectionEngine.clearFocusCache();
-      }).catch(() => {});
-      import("./inactivity-engine").then(({ inactivityEngine }) => {
-        inactivityEngine.clearFocusCache();
-      }).catch(() => {});
-      if (!session) {
-        this.hasNotifiedTargetSessionId = null;
-        this.hasNotifiedStartupNudgeSessionId = null;
-        this.allowedTabIds.clear();
-        this.persistAllowedTabs();
-        // Release tabs already parked on the guard page: without this they
-        // stay stuck on focus-guard.html after the session ends, since
-        // checkTabLimit() only gates *new* navigations.
-        void this.releaseGuardedTabs();
-      }
-    } else {
-      this.isEnforcing = this.enabled;
-      this.checkTargetCompletion();
-
-      // Audit existing tabs when starting/resuming focus mode
-      if (isNewActiveSession) {
-        void this.auditExistingTabs();
-      }
-
-      // Schedule the target-reached alarm only for sessions that explicitly
-      // declared a target. Open-ended sessions have none — never invent 25m.
-      if (session.targetDurationMinutes != null) {
-        const base = session.durationSeconds ?? 0;
-        const startMs = Date.parse(session.lastResumedAt ?? session.startedAt);
-        const currentSegment = Number.isFinite(startMs)
-          ? Math.max(0, Math.floor((Date.now() - startMs) / 1000))
-          : 0;
-        const elapsedSec = base + currentSegment;
-        const remainingSec = session.targetDurationMinutes * 60 - elapsedSec;
-
-        if (remainingSec > 0) {
-          if (typeof chrome !== "undefined" && chrome.alarms?.create) {
-            chrome.alarms.create("focus-target-alarm", {
-              when: Date.now() + remainingSec * 1000,
-            });
-          }
-          // Also set local timeout for immediate foreground trigger
-          this.targetTimer = setTimeout(() => {
-            this.checkTargetCompletion();
-          }, remainingSec * 1000);
-          if (typeof (this.targetTimer as any)?.unref === "function") {
-            (this.targetTimer as any).unref();
-          }
-        }
-      }
-    }
-
-    // Broadcast to any active popups or views
-    if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
-      chrome.runtime.sendMessage({
-        type: "session:updated",
-        session,
-      }).catch(() => {
-        // Ignored if popup is closed
+  private persistAllowedTabs(): void {
+    const sessionId = this.currentSession?.id;
+    if (sessionId) {
+      void chrome.storage.local.set({
+        [FOCUS_GUARD_ALLOWED_TABS_KEY]: {
+          sessionId,
+          ids: Array.from(this.allowedTabIds),
+        },
       });
     }
   }
 
-  /**
-   * Restores every tab currently parked on `focus-guard.html` to its original
-   * destination. Called when the focus session ends so stale guard pages do
-   * not remain blocked. New tabs opened after the session are already allowed
-   * (isEnforcing === false); this handles tabs intercepted *during* the
-   * session whose content is still the guard page.
-   */
-  async releaseGuardedTabs(): Promise<void> {
-    if (typeof chrome === "undefined" || !chrome.tabs?.query || !chrome.tabs?.update) return;
+  private queueTabOperation<T>(operation: () => Promise<T>): Promise<T> {
+    const next = this.tabOperations.then(operation);
+    this.tabOperations = next.catch((error) =>
+      console.warn("[FOCUS GUARD] Tab operation failed:", error),
+    );
+    return next;
+  }
+
+  private tabUrl(tab: chrome.tabs.Tab): string {
+    return tab.pendingUrl || tab.url || "";
+  }
+
+  private guardUrl(tab: chrome.tabs.Tab): URL | null {
+    const page = chrome.runtime.getURL("focus-guard.html");
+    const url = this.tabUrl(tab);
+    return url === page || url.startsWith(page + "?") ? new URL(url) : null;
+  }
+
+  private countsTowardLimit(tab: chrome.tabs.Tab): boolean {
+    if (tab.pinned) return false;
+    // Never touch incognito or internal non-newtab pages
+    if (tab.incognito) return false;
+    const raw = this.tabUrl(tab);
+    if (!raw || raw === "about:blank") return false;
+    if (/^(chrome|edge):\/\/newtab\/?$/.test(raw)) {
+      return true;
+    }
     try {
-      const allTabs = await chrome.tabs.query({});
-      for (const t of allTabs) {
-        const url = (t as { url?: string; pendingUrl?: string }).url ||
-          (t as { pendingUrl?: string }).pendingUrl ||
-          "";
-        if (!url.includes("focus-guard.html")) continue;
-        if ((t as { id?: number }).id === undefined) continue;
-        const tabId = (t as { id: number }).id;
-        let targetUrl = "";
-        try {
-          const guardUrl = new URL(url);
-          targetUrl = guardUrl.searchParams.get("targetUrl") || "";
-        } catch {
-          targetUrl = "";
-        }
-        try {
-          if (targetUrl && targetUrl !== "about:blank" && !targetUrl.startsWith("chrome://newtab")) {
-            await chrome.tabs.update(tabId, { url: targetUrl });
-          } else {
-            try {
-              await chrome.tabs.update(tabId, { url: "chrome://newtab/" });
-            } catch {
-              await chrome.tabs.update(tabId, { url: "about:blank" });
-            }
-          }
-        } catch (err) {
-          console.warn("[FOCUS GUARD] Failed to release guarded tab:", tabId, err);
-        }
+      const url = new URL(raw);
+      if (url.protocol !== "https:" && url.protocol !== "http:" && url.protocol !== "file:") {
+        return false;
       }
-    } catch (err) {
-      console.warn("[FOCUS GUARD] Failed to query guarded tabs:", err);
+      if (url.hostname === "github.com" && url.pathname === "/login") return false;
+      return !EXEMPT_HOSTS.some(
+        (host) => url.hostname === host || url.hostname.endsWith("." + host),
+      );
+    } catch {
+      return false;
     }
   }
 
-  /**
-   * Enforces the tab limit immediately when a session starts/resumes, so
-   * pre-existing tabs beyond the limit show the guard page at once instead
-   * of only after a manual reload. Previously this only seeded the first N
-   * tabs and left excess tabs fully usable, which read as "blocker doesn't
-   * work until reload".
-   *
-   * Keep set is deterministic: the active tab is always kept, then the most
-   * recently accessed tabs fill up to `limit`. Pinned tabs and exempt URLs
-   * (auth, devtools, settings) are never parked. Parked tabs keep their
-   * original URL in `targetUrl` and are restored by `releaseGuardedTabs()`
-   * when the session ends.
-   */
-  async auditExistingTabs(): Promise<void> {
-    if (!this.enabled || !this.isEnforcing || !this.currentSession || this.currentSession.isPaused) {
-      return;
+  private async restoreTab(tabId: number, guard: URL): Promise<void> {
+    const target = guard.searchParams.get("targetUrl") || "";
+    let destination = "chrome://newtab/";
+    if (/^(https?:|file:)/.test(target)) {
+      destination = target;
     }
-    if (typeof chrome === "undefined" || !chrome.tabs?.query || !chrome.tabs?.update) return;
-
     try {
-      const windowTabs = await chrome.tabs.query({ currentWindow: true });
-      const normalTabs = windowTabs.filter((t) => {
-        const u = (t as { url?: string; pendingUrl?: string }).url ||
-          (t as { pendingUrl?: string }).pendingUrl ||
-          "";
-        if (u.startsWith("devtools://")) return false;
-        if (u.startsWith("chrome-extension://") && !u.includes("focus-guard.html")) return false;
-        return true;
-      });
-
-      if (!this.currentSession || this.currentSession.isPaused) return;
-      // Capture identity up front: the session may end while this async audit
-      // is in flight (setSession(null) re-enters), and touching
-      // this.currentSession.id afterwards would throw on null.
-      const auditSessionId = this.currentSession.id;
-
-      // Deterministic working set: active tab first, then most-recently-used.
-      const sorted = [...normalTabs].sort((a, b) => {
-        const aActive = Boolean((a as { active?: boolean }).active);
-        const bActive = Boolean((b as { active?: boolean }).active);
-        if (aActive !== bActive) return aActive ? -1 : 1;
-        return ((b as { lastAccessed?: number }).lastAccessed ?? 0) - ((a as { lastAccessed?: number }).lastAccessed ?? 0);
-      });
-
-      const keep = new Set<number>();
-      for (const t of sorted) {
-        if (keep.size >= this.limit) break;
-        const url = (t as { url?: string; pendingUrl?: string }).url ||
-          (t as { pendingUrl?: string }).pendingUrl ||
-          "";
-        if (url.includes("focus-guard.html")) continue;
-        if (this.isExemptTarget(url)) continue;
-        if ((t as { pinned?: boolean }).pinned) continue;
-        if (t.id !== undefined) keep.add(t.id);
+      await chrome.tabs.update(tabId, { url: destination });
+    } catch (error) {
+      if (destination !== "chrome://newtab/") {
+        console.warn("[FOCUS GUARD] Could not restore parked tab destination; preserving tab.", error);
+        return;
       }
+      await chrome.tabs.update(tabId, { url: "about:blank" }).catch(() => {});
+    }
+  }
 
-      this.allowedTabIds = keep;
+  private async park(tab: chrome.tabs.Tab): Promise<void> {
+    if (tab.id === undefined || !this.currentSession) return;
+    const query = new URLSearchParams({
+      targetUrl: this.tabUrl(tab),
+      taskTitle:
+        this.currentSession.taskTitle ||
+        this.currentSession.notes ||
+        "Active Focus",
+      sessionId: this.currentSession.id,
+      limit: String(this.limit),
+    });
+    await chrome.tabs
+      .update(tab.id, { url: chrome.runtime.getURL("focus-guard.html?" + query) })
+      .catch(() => {});
+  }
+
+  auditExistingTabs(): Promise<void> {
+    if (!chrome.tabs?.query) return Promise.resolve();
+    return this.queueTabOperation(async () => {
+      const tabs = await chrome.tabs.query({ windowType: "normal" });
+      if (!this.isEnforcing()) {
+        for (const tab of tabs) {
+          if (this.isEnforcing()) break;
+          const guard = this.guardUrl(tab);
+          if (guard && tab.id !== undefined) {
+            await this.restoreTab(tab.id, guard).catch(() => {});
+          }
+        }
+        return;
+      }
+      const revision = this.guardRevision;
+      const eligible = tabs.filter(
+        (tab) => tab.id !== undefined && this.countsTowardLimit(tab),
+      );
+      const existing = eligible.filter((tab) => this.allowedTabIds.has(tab.id!));
+      const remaining = eligible.filter((tab) => !this.allowedTabIds.has(tab.id!));
+      remaining.sort(
+        (a, b) =>
+          Number(b.active ?? false) - Number(a.active ?? false) ||
+          (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0),
+      );
+      this.allowedTabIds = new Set(
+        [...existing, ...remaining].slice(0, this.limit).map((tab) => tab.id!),
+      );
       this.persistAllowedTabs();
 
-      const taskTitle = this.currentSession.taskTitle || this.currentSession.notes || "Active Focus";
-
-      // Park every excess tab immediately so no reload is needed.
-      for (const t of normalTabs) {
-        if (t.id === undefined || keep.has(t.id)) continue;
-        try {
-          // Re-read fresh state: a concurrent checkTabLimit may have parked
-          // this tab already (stale event objects would nest guard URLs).
-          const fresh = await chrome.tabs.get(t.id).catch(() => null);
-          const freshUrl = (fresh as { url?: string; pendingUrl?: string } | null)?.url ||
-            (fresh as { pendingUrl?: string } | null)?.pendingUrl ||
-            "";
-          if (!freshUrl || freshUrl.includes("focus-guard.html")) continue;
-          if (this.isExemptTarget(freshUrl)) continue;
-          if ((fresh as { pinned?: boolean } | null)?.pinned) continue;
-          const guardPage = chrome.runtime.getURL(
-            `focus-guard.html?tabId=${t.id}&targetUrl=${encodeURIComponent(freshUrl)}&taskTitle=${encodeURIComponent(
-              taskTitle,
-            )}&limit=${this.limit}`,
-          );
-          await chrome.tabs.update(t.id, { url: guardPage });
-        } catch (err) {
-          console.warn("[FOCUS GUARD] Failed to park excess tab:", t.id, err);
+      for (const tab of eligible) {
+        if (!this.isEnforcing() || revision !== this.guardRevision) break;
+        if (!this.allowedTabIds.has(tab.id!)) {
+          const current = await chrome.tabs.get(tab.id!).catch(() => null);
+          if (
+            current &&
+            this.isEnforcing() &&
+            revision === this.guardRevision &&
+            this.countsTowardLimit(current)
+          ) {
+            await this.park(current);
+          }
         }
       }
-
-      // Only notify if the same session is still active; it may have ended
-      // while the parking loop above was awaiting tab updates.
-      if (normalTabs.length > this.limit && this.currentSession?.id === auditSessionId) {
-        if (this.hasNotifiedStartupNudgeSessionId !== auditSessionId) {
-          this.hasNotifiedStartupNudgeSessionId = auditSessionId;
-          void showFocusGuardStartupNudge({
-            taskTitle,
-            limit: this.limit,
-            openCount: normalTabs.length,
-          });
-        }
-      }
-    } catch (err) {
-      console.warn("[FOCUS GUARD] Error during auditExistingTabs:", err);
-    }
+    });
   }
 
-  checkTargetCompletion(): void {
-    if (!this.currentSession || this.currentSession.isPaused) return;
-    // Open-ended sessions (no explicit target) have nothing to complete.
-    if (this.currentSession.targetDurationMinutes == null) return;
-    if (this.hasNotifiedTargetSessionId === this.currentSession.id) return;
+  private checkTabLimit(tabId: number): Promise<void> {
+    return this.queueTabOperation(async () => {
+      if (!this.isEnforcing()) return;
+      const revision = this.guardRevision;
+      const tabs = await chrome.tabs.query({ windowType: "normal" });
+      if (!this.isEnforcing() || revision !== this.guardRevision) return;
+      const eligible = tabs.filter((tab) => this.countsTowardLimit(tab));
+      const eligibleIds = new Set(eligible.map((tab) => tab.id));
+      this.allowedTabIds = new Set(
+        Array.from(this.allowedTabIds).filter((id) => eligibleIds.has(id)),
+      );
+      const tab = eligible.find((candidate) => candidate.id === tabId);
+      if (tab && !this.allowedTabIds.has(tabId)) {
+        if (this.allowedTabIds.size < this.limit) this.allowedTabIds.add(tabId);
+        else if (this.tabUrl(tab)) await this.park(tab);
+      }
+      this.persistAllowedTabs();
+    });
+  }
 
-    const base = this.currentSession.durationSeconds ?? 0;
-    const startMs = Date.parse(this.currentSession.lastResumedAt ?? this.currentSession.startedAt);
-    const currentSegment = Number.isFinite(startMs)
-      ? Math.max(0, Math.floor((Date.now() - startMs) / 1000))
-      : 0;
-    const elapsedSec = base + currentSegment;
-    const targetSec = this.currentSession.targetDurationMinutes * 60;
+  registerTabListeners(): void {
+    chrome.tabs.onCreated.addListener((tab) => {
+      if (tab.id !== undefined) void this.ready().then(() => this.checkTabLimit(tab.id!));
+    });
+    chrome.tabs.onUpdated.addListener((id, change) => {
+      if (change.url || change.status === "loading" || change.pinned !== undefined) {
+        void this.ready().then(() => this.checkTabLimit(id));
+      }
+    });
+    chrome.tabs.onRemoved.addListener((id) => {
+      void this.ready().then(() =>
+        this.queueTabOperation(async () => {
+          if (this.allowedTabIds.delete(id)) this.persistAllowedTabs();
+        }),
+      );
+    });
+  }
 
-    if (elapsedSec >= targetSec) {
-      this.hasNotifiedTargetSessionId = this.currentSession.id;
-      const targetMins = this.currentSession.targetDurationMinutes;
-      const taskTitle = this.currentSession.taskTitle || this.currentSession.notes || "Focus Block";
-
-      void showFocusTargetNotification({
-        sessionId: this.currentSession.id,
-        taskTitle,
-        targetMinutes: targetMins,
-      });
-    }
+  handleGuardAction(
+    tabId: number,
+    action: "swap" | "close" | "open",
+  ): Promise<boolean> {
+    return this.queueTabOperation(async () => {
+      const tab = await chrome.tabs.get(tabId);
+      const guard = this.guardUrl(tab);
+      if (!guard) return false;
+      if (action === "close") {
+        await chrome.tabs.remove(tabId);
+        return true;
+      }
+      if (this.isEnforcing()) {
+        const sessionId = this.currentSession?.id;
+        const tabs = await chrome.tabs.query({ windowType: "normal" });
+        if (!this.isEnforcing() || this.currentSession?.id !== sessionId) return false;
+        const allowed = tabs.filter(
+          (candidate) =>
+            candidate.id !== undefined &&
+            this.allowedTabIds.has(candidate.id) &&
+            this.countsTowardLimit(candidate),
+        );
+        if (allowed.length >= this.limit) {
+          if (action !== "swap") return false;
+          const oldest = allowed
+            .filter((candidate) => !candidate.active)
+            .sort((a, b) => (a.lastAccessed ?? 0) - (b.lastAccessed ?? 0))[0];
+          if (oldest?.id === undefined) return false;
+          await chrome.tabs.remove(oldest.id);
+          this.allowedTabIds.delete(oldest.id);
+        }
+        if (this.currentSession?.id === sessionId) this.allowedTabIds.add(tabId);
+      }
+      try {
+        await this.restoreTab(tabId, guard);
+      } catch {
+        this.allowedTabIds.delete(tabId);
+        this.persistAllowedTabs();
+        return false;
+      }
+      this.persistAllowedTabs();
+      return true;
+    }).catch(() => false);
   }
 
   private updateBadge(): void {
@@ -508,10 +427,10 @@ export class FocusGuardManager {
 
     if (this.currentSession.isPaused) {
       void chrome.action.setBadgeText({ text: "||" });
-      void chrome.action.setBadgeBackgroundColor({ color: "#f59e0b" }); // amber
+      void chrome.action.setBadgeBackgroundColor({ color: "#E5C96B" });
     } else {
       void chrome.action.setBadgeText({ text: "ON" });
-      void chrome.action.setBadgeBackgroundColor({ color: "#27272a" }); // neutral monochrome
+      void chrome.action.setBadgeBackgroundColor({ color: "#5F50C7" });
     }
   }
 
@@ -534,37 +453,31 @@ export class FocusGuardManager {
       }
 
       const settings = await getSettings();
-      const apiUrl = settings.apiUrl || "http://localhost:5000";
+      const apiUrl = settings.apiUrl;
       const wsUrl = apiUrl.replace(/^http/, "ws");
       const token = settings.deviceToken || "";
-      const userId = settings.userId || "00000000-0000-0000-0000-000000000001";
+      const userId = settings.userId || "";
       const endpoint = `${wsUrl.replace(/\/$/, "")}/ws?token=${encodeURIComponent(token)}&userId=${encodeURIComponent(userId)}`;
 
       const ws = new WebSocket(endpoint);
       this.socket = ws;
 
       ws.onopen = () => {
-        console.log("[FOCUS GUARD] Real-time WebSocket connected");
         this.reconnectBackoffMs = 2000;
+        void this.refreshSession();
       };
 
       ws.onmessage = async (event) => {
         try {
           const data = JSON.parse(event.data);
-          if (data.type === "session:started" || data.type === "session:resumed") {
-            const isNewStart = !this.currentSession || this.currentSession.id !== data.session?.id;
-            this.setSession(data.session);
-            if (isNewStart && data.session && !data.session.isPaused) {
-              const taskTitle = data.session.taskTitle || data.session.notes || "Deliberate Focus";
-              void showFocusStartedNotification({
-                taskTitle,
-                targetMinutes: data.session.targetDurationMinutes ?? undefined,
-              });
-            }
-          } else if (data.type === "session:paused") {
-            this.setSession(data.session);
+          if (
+            data.type === "session:started" ||
+            data.type === "session:resumed" ||
+            data.type === "session:paused"
+          ) {
+            if (data.session) this.setSession(data.session);
           } else if (data.type === "session:ended") {
-            this.handleRemoteSessionEnded(data);
+            await this.handleRemoteSessionEnded(data);
           } else if (data.type === "preferences:updated" && data.preferences) {
             try {
               const { reflectionEngine } = await import("./reflection-engine");
@@ -573,15 +486,22 @@ export class FocusGuardManager {
                 quietHoursEnabled: data.preferences.quietHoursEnabled,
                 quietHoursStart: data.preferences.quietHoursStart,
                 quietHoursEnd: data.preferences.quietHoursEnd,
+                timezone: data.preferences.timezone ?? null,
                 suppressCheckInsDuringFocus: data.preferences.suppressCheckInsDuringFocus,
+                revision: data.preferences.revision,
               });
               await inactivityEngine.reloadConfig();
-            } catch (err) {
-              console.warn("[FOCUS GUARD] Failed to forward updated preferences:", err);
+              if (data.preferences.revision != null) {
+                await updateSettings({
+                  lastPreferencesRevision: data.preferences.revision,
+                });
+              }
+            } catch {
+              // Non-fatal
             }
           }
-        } catch (e) {
-          console.warn("[FOCUS GUARD] Failed to parse WebSocket message:", e);
+        } catch {
+          // Malformed socket frame ignored
         }
       };
 
@@ -593,11 +513,12 @@ export class FocusGuardManager {
       ws.onerror = () => {
         try {
           ws.close();
-        } catch {}
+        } catch {
+          // Ignore close error
+        }
         this.socket = null;
       };
-    } catch (err) {
-      console.warn("[FOCUS GUARD] Failed to connect WebSocket:", err);
+    } catch {
       this.scheduleReconnect();
     } finally {
       this.isConnecting = false;
@@ -607,178 +528,13 @@ export class FocusGuardManager {
   private scheduleReconnect(): void {
     if (this.reconnectTimer) return;
     const delay = this.reconnectBackoffMs;
-    this.reconnectBackoffMs = Math.min(this.reconnectBackoffMs * 1.5, 30000);
+    this.reconnectBackoffMs = Math.min(this.reconnectBackoffMs * 1.5, 30_000);
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       void this.connectWebSocket();
     }, delay);
-    if (typeof (this.reconnectTimer as any)?.unref === "function") {
-      (this.reconnectTimer as any).unref();
-    }
-  }
-
-  private isExemptTarget(urlStr?: string): boolean {
-    if (!urlStr) return false;
-    if (
-      urlStr.startsWith("chrome-extension://") ||
-      urlStr.startsWith("devtools://") ||
-      urlStr.startsWith("chrome://settings") ||
-      urlStr.startsWith("chrome://extensions") ||
-      urlStr.startsWith("edge://settings") ||
-      urlStr.startsWith("edge://extensions")
-    ) {
-      return true;
-    }
-
-    try {
-      const url = new URL(urlStr);
-      return EXEMPT_HOSTS.some((exempt) => url.hostname === exempt || url.hostname.endsWith(`.${exempt}`));
-    } catch {
-      return false;
-    }
-  }
-
-  private setupTabListeners(): void {
-    if (typeof chrome === "undefined" || !chrome.tabs) return;
-
-    chrome.tabs.onCreated.addListener((tab) => {
-      void this.checkTabLimit(tab);
-    });
-
-    chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
-      if (changeInfo.url || changeInfo.status === "loading") {
-        void this.checkTabLimit(tab);
-      }
-    });
-
-    // NOTE: onActivated (switching between open tabs) intentionally DOES NOT intercept.
-    // Users must be able to switch freely between their working tabs without being blocked!
-
-    chrome.tabs.onRemoved.addListener((tabId) => {
-      if (this.allowedTabIds.delete(tabId)) this.persistAllowedTabs();
-    });
-  }
-
-  private async checkTabLimit(tab: chrome.tabs.Tab): Promise<void> {
-    if (!this.enabled || !this.isEnforcing || !this.currentSession || this.currentSession.isPaused) {
-      return;
-    }
-
-    if (!tab.id || tab.windowId === undefined) return;
-    if (this.allowedTabIds.has(tab.id)) return;
-
-    const url = tab.url || tab.pendingUrl || "";
-    if (url.includes("focus-guard.html")) return;
-    if (this.isExemptTarget(url)) return;
-
-    try {
-      const windowTabs = await chrome.tabs.query({ windowId: tab.windowId });
-      // Re-read fresh state: the event's tab object may be stale (e.g. a
-      // concurrent audit parked this tab already, or a reload event carries
-      // the pre-reload URL). Never nest guard pages and never park twice.
-      const fresh = windowTabs.find((t) => t.id === tab.id);
-      const freshUrl = fresh ? (fresh.url || fresh.pendingUrl || "") : url;
-      if (freshUrl.includes("focus-guard.html")) return;
-      if (this.isExemptTarget(freshUrl)) return;
-      const normalTabs = windowTabs.filter((t) => {
-        const u = t.url || t.pendingUrl || "";
-        if (u.startsWith("devtools://")) return false;
-        if (u.startsWith("chrome-extension://") && !u.includes("focus-guard.html")) return false;
-        return true;
-      });
-
-      // If the total number of normal tabs in the window is within the limit, allow it automatically!
-      if (normalTabs.length <= this.limit) {
-        this.allowedTabIds.add(tab.id);
-        this.persistAllowedTabs();
-        return;
-      }
-
-      // Excess tab beyond limit: intercept this specific new tab
-      const taskTitle = this.currentSession.taskTitle || this.currentSession.notes || "Active Focus";
-      const guardPage = chrome.runtime.getURL(
-        `focus-guard.html?tabId=${tab.id}&targetUrl=${encodeURIComponent(freshUrl)}&taskTitle=${encodeURIComponent(
-          taskTitle,
-        )}&limit=${this.limit}`,
-      );
-
-      await chrome.tabs.update(tab.id, { url: guardPage });
-
-      void showFocusGuardTabNotification({
-        taskTitle,
-        limit: this.limit,
-      });
-    } catch (err) {
-      console.warn("[FOCUS GUARD] Error checking tab limit:", err);
-    }
-  }
-
-  async handleSwap(tabId: number, targetUrl: string): Promise<boolean> {
-    try {
-      const tab = await chrome.tabs.get(tabId);
-      if (!tab || tab.windowId === undefined) return false;
-
-      const windowTabs = await chrome.tabs.query({ windowId: tab.windowId });
-      const candidates = windowTabs.filter(
-        (t) =>
-          t.id !== tabId &&
-          !t.pinned &&
-          t.id !== undefined &&
-          !t.url?.startsWith("chrome-extension://"),
-      );
-
-      if (candidates.length > 0) {
-        candidates.sort((a, b) => (a.lastAccessed ?? 0) - (b.lastAccessed ?? 0));
-        const oldest = candidates[0];
-        if (oldest?.id) {
-          await chrome.tabs.remove(oldest.id);
-        }
-      }
-
-      this.allowedTabIds.add(tabId);
-      this.persistAllowedTabs();
-      if (targetUrl && !targetUrl.startsWith("chrome://newtab") && targetUrl !== "about:blank") {
-        await chrome.tabs.update(tabId, { url: targetUrl });
-      } else {
-        try {
-          await chrome.tabs.update(tabId, { url: "chrome://newtab/" });
-        } catch {
-          await chrome.tabs.update(tabId, { url: "about:blank" });
-        }
-      }
-      return true;
-    } catch (err) {
-      console.error("[FOCUS GUARD] Swap failed:", err);
-      return false;
-    }
-  }
-
-  async handleCloseTab(tabId: number): Promise<boolean> {
-    try {
-      await chrome.tabs.remove(tabId);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  async handleAllowTab(tabId: number, targetUrl: string): Promise<boolean> {
-    try {
-      this.allowedTabIds.add(tabId);
-      this.persistAllowedTabs();
-      if (targetUrl && !targetUrl.startsWith("chrome://newtab") && targetUrl !== "about:blank") {
-        await chrome.tabs.update(tabId, { url: targetUrl });
-      } else {
-        try {
-          await chrome.tabs.update(tabId, { url: "chrome://newtab/" });
-        } catch {
-          await chrome.tabs.update(tabId, { url: "about:blank" });
-        }
-      }
-      return true;
-    } catch (err) {
-      console.error("[FOCUS GUARD] Allow tab failed:", err);
-      return false;
+    if (typeof this.reconnectTimer === "object" && "unref" in this.reconnectTimer) {
+      this.reconnectTimer.unref();
     }
   }
 }

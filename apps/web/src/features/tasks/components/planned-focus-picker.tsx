@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect } from "react";
 import { Clock, ChevronDown, Check } from "lucide-react";
+import { FloatingMenu } from "./floating-menu";
 
 export interface PlannedFocusPickerProps {
   /** Minutes; null = no estimate given (never coerced to a default). */
@@ -10,6 +11,7 @@ export interface PlannedFocusPickerProps {
   disabled?: boolean;
   id?: string;
   className?: string;
+  variant?: "default" | "tasks";
 }
 
 export const DURATION_PRESETS: Array<{ label: string; value: number }> = [
@@ -38,11 +40,13 @@ export function PlannedFocusPicker({
   disabled = false,
   id,
   className = "",
+  variant = "default",
 }: PlannedFocusPickerProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [unit, setUnit] = useState<"min" | "hr">("min");
   const [customInput, setCustomInput] = useState<string>(value ? String(value) : "");
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const minutesToUnitText = (mins: number, targetUnit: "min" | "hr"): string => {
@@ -67,34 +71,12 @@ export function PlannedFocusPicker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
 
-  // Click-outside and Escape key dismissal
-  useEffect(() => {
-    if (!isOpen) return;
-
-    function handleClickOutside(event: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        commitCustomInput();
-        setIsOpen(false);
-      }
-    }
-
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setIsOpen(false);
-      }
-    }
-
-    document.addEventListener("mousedown", handleClickOutside);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [isOpen, customInput, unit]);
-
   const commitCustomInput = () => {
     const minutes = unitTextToMinutes(customInput, unit);
-    onChange(minutes > 0 ? minutes : null);
+    const nextValue = minutes > 0 ? minutes : null;
+    if (nextValue !== value) {
+      onChange(nextValue);
+    }
     setCustomInput(minutes > 0 ? minutesToUnitText(minutes, unit) : "");
   };
 
@@ -123,53 +105,85 @@ export function PlannedFocusPicker({
   };
 
   const isPresetSelected = value !== null && DURATION_PRESETS.some((p) => p.value === value);
+  const isTasksVariant = variant === "tasks";
 
   return (
     <div ref={containerRef} className={`relative inline-block text-left ${className}`}>
       {/* Closed Control Trigger Button */}
       <button
+        ref={triggerRef}
         id={id}
         type="button"
         disabled={disabled}
         onClick={() => setIsOpen((prev) => !prev)}
         aria-haspopup="true"
         aria-expanded={isOpen}
-        className="w-full inline-flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-bg-card border border-border-subtle hover:border-border-hover text-xs font-mono font-medium text-text-primary transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shadow-2xs"
+        className={
+          isTasksVariant
+            ? "inline-flex items-center gap-1.5 h-8 px-2 rounded-md border border-transparent hover:border-tasks-edge bg-transparent hover:bg-tasks-selected/40 text-[13px] font-medium tabular-nums text-tasks-text transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tasks-accent"
+            : "w-full inline-flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-bg-card border border-border-subtle hover:border-border-hover text-xs font-mono font-medium text-text-primary transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shadow-2xs"
+        }
         title="Select planned focus duration"
       >
         <div className="flex items-center gap-1.5 truncate">
-          <Clock size={12} className="text-text-muted shrink-0" />
+          <Clock
+            size={isTasksVariant ? 15 : 12}
+            className={isTasksVariant ? "text-tasks-muted shrink-0" : "text-text-muted shrink-0"}
+          />
           <span>{formatPlannedDuration(value)}</span>
         </div>
         <ChevronDown
           size={12}
-          className={`text-text-muted shrink-0 transition-transform duration-150 ${
-            isOpen ? "rotate-180" : ""
-          }`}
+          className={`shrink-0 transition-transform duration-150 ${
+            isTasksVariant ? "text-tasks-muted" : "text-text-muted"
+          } ${isOpen ? "rotate-180" : ""}`}
         />
       </button>
 
-      {/* Dropdown Popover */}
-      {isOpen && (
+      {/* Portal Dropdown Popover so overflow-x-auto lanes never clip it */}
+      <FloatingMenu
+        open={isOpen}
+        anchorRef={triggerRef}
+        onClose={() => {
+          commitCustomInput();
+          setIsOpen(false);
+        }}
+        align="left"
+        estimatedHeight={320}
+      >
         <div
           role="dialog"
           aria-label="Planned focus options"
-          className="absolute left-0 mt-1.5 z-50 w-56 rounded-xl border border-border-hover bg-bg-card p-2.5 shadow-xl animate-in fade-in zoom-in-95 duration-100"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className={`w-64 rounded-xl border p-3 shadow-xl ${
+            isTasksVariant
+              ? "border-tasks-edge bg-tasks-card text-tasks-text"
+              : "border-border-hover bg-bg-card text-text-primary"
+          }`}
         >
-          <div className="text-[10px] font-semibold uppercase tracking-wider text-text-muted px-1.5 pb-2 font-mono border-b border-border-subtle/50 mb-2 flex items-center justify-between">
+          <div
+            className={`text-[10px] font-semibold uppercase tracking-wider px-1.5 pb-2 font-mono border-b mb-2 flex items-center justify-between ${
+              isTasksVariant
+                ? "text-tasks-muted border-tasks-divider"
+                : "text-text-muted border-border-subtle/50"
+            }`}
+          >
             <span>Planned focus</span>
-            <span className="text-[10px] lowercase font-normal text-text-muted">presets</span>
+            <span className="text-[10px] lowercase font-normal">presets</span>
           </div>
 
-          {/* Honest unsetting: the user can retract the estimate explicitly
-              — blank stays available any time via the clear row. */}
           <div className="grid grid-cols-1 gap-1 mb-2.5">
             <button
               type="button"
               onClick={handleClearEstimate}
               className={`flex items-center justify-between px-2.5 py-1.5 rounded-md text-xs font-mono transition-colors cursor-pointer text-left ${
                 value === null
-                  ? "bg-text-primary text-bg-default font-medium shadow-2xs"
+                  ? isTasksVariant
+                    ? "bg-tasks-btn text-tasks-btn-text font-medium"
+                    : "bg-text-primary text-bg-default font-medium shadow-2xs"
+                  : isTasksVariant
+                  ? "bg-tasks-canvas/60 hover:bg-tasks-card-hover text-tasks-muted hover:text-tasks-text border border-tasks-edge"
                   : "bg-bg-secondary/60 hover:bg-bg-secondary text-text-secondary hover:text-text-primary border border-border-subtle/50"
               }`}
             >
@@ -178,7 +192,6 @@ export function PlannedFocusPicker({
             </button>
           </div>
 
-          {/* Preset Buttons Grid */}
           <div className="grid grid-cols-2 gap-1 mb-2.5">
             {DURATION_PRESETS.map((preset) => {
               const isSelected = value === preset.value;
@@ -189,7 +202,11 @@ export function PlannedFocusPicker({
                   onClick={() => handleSelectPreset(preset.value)}
                   className={`flex items-center justify-between px-2.5 py-1.5 rounded-md text-xs font-mono transition-colors cursor-pointer text-left ${
                     isSelected
-                      ? "bg-text-primary text-bg-default font-medium shadow-2xs"
+                      ? isTasksVariant
+                        ? "bg-tasks-btn text-tasks-btn-text font-medium"
+                        : "bg-text-primary text-bg-default font-medium shadow-2xs"
+                      : isTasksVariant
+                      ? "bg-tasks-canvas/60 hover:bg-tasks-card-hover text-tasks-muted hover:text-tasks-text border border-tasks-edge"
                       : "bg-bg-secondary/60 hover:bg-bg-secondary text-text-secondary hover:text-text-primary border border-border-subtle/50"
                   }`}
                 >
@@ -200,17 +217,26 @@ export function PlannedFocusPicker({
             })}
           </div>
 
-          {/* Custom Input — a <div>, never a <form>: this picker renders
-              inside task-creation forms and nested forms break hydration. */}
           <div
-            className="pt-2 border-t border-border-subtle/60 flex items-center gap-2"
+            className={`pt-2 border-t flex items-center gap-2 ${
+              isTasksVariant ? "border-tasks-divider" : "border-border-subtle/60"
+            }`}
           >
-            <span className="text-xs text-text-muted font-medium shrink-0">Custom</span>
-            <div className="flex items-center flex-1 bg-bg-secondary border border-border-subtle rounded-md px-2 py-1 focus-within:border-border-hover transition-colors">
+            <span className={`text-xs font-medium shrink-0 ${isTasksVariant ? "text-tasks-muted" : "text-text-muted"}`}>
+              Custom
+            </span>
+            <div
+              className={`flex items-center flex-1 border rounded-md px-2 py-1 transition-colors ${
+                isTasksVariant
+                  ? "bg-tasks-canvas/70 border-tasks-edge focus-within:border-tasks-accent"
+                  : "bg-bg-secondary border-border-subtle focus-within:border-border-hover"
+              }`}
+            >
               <input
                 ref={inputRef}
                 type="text"
                 inputMode="decimal"
+                autoComplete="off"
                 value={customInput}
                 onChange={(e) => {
                   const cleaned = e.target.value
@@ -231,13 +257,13 @@ export function PlannedFocusPicker({
                   }
                 }}
                 placeholder={unit === "min" ? "120" : "1.5"}
-                className="w-full bg-transparent text-xs text-text-primary font-mono outline-none text-right pr-1"
+                className="w-full bg-transparent text-xs font-mono outline-none text-right pr-1"
                 title={unit === "min" ? "Enter custom duration in minutes" : "Enter custom duration in hours"}
               />
               <button
                 type="button"
                 onClick={handleToggleUnit}
-                className="text-[10px] text-text-muted font-mono shrink-0 cursor-pointer hover:text-text-primary transition-colors"
+                className="text-[10px] text-tasks-muted font-mono shrink-0 cursor-pointer hover:text-tasks-text transition-colors"
                 title="Toggle between minutes and hours"
                 aria-label={`Duration unit: ${unit}. Click to switch to ${unit === "min" ? "hours" : "minutes"}`}
               >
@@ -247,19 +273,23 @@ export function PlannedFocusPicker({
             <button
               type="button"
               onClick={handleCustomSubmit}
-              className="px-2 py-1 rounded bg-bg-secondary hover:bg-bg-secondary/80 text-text-primary border border-border-subtle text-[11px] font-medium transition-colors cursor-pointer shrink-0"
+              className={`px-2 py-1 rounded border text-[11px] font-medium transition-colors cursor-pointer shrink-0 ${
+                isTasksVariant
+                  ? "bg-tasks-selected hover:bg-tasks-btn hover:text-tasks-btn-text text-tasks-text border-tasks-edge"
+                  : "bg-bg-secondary hover:bg-bg-secondary/80 text-text-primary border-border-subtle"
+              }`}
             >
               Set
             </button>
           </div>
 
           {!isPresetSelected && value !== null && value > 0 && (
-            <div className="mt-1.5 text-[10px] text-text-muted font-mono text-center">
+            <div className="mt-1.5 text-[10px] text-tasks-muted font-mono text-center">
               Active: {value} min ({formatPlannedDuration(value)})
             </div>
           )}
         </div>
-      )}
+      </FloatingMenu>
     </div>
   );
 }

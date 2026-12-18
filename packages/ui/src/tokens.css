@@ -1,0 +1,158 @@
+/* ==========================================================================
+   PRODUCTIVEHIX DESIGN TOKENS
+   Canonical source for surface hierarchy, borders, typography,
+   The Four Kinds of Truth data accents, semantic alerts, motion, and layout.
+   ========================================================================== */
+
+:root,
+[data-theme="dark"],
+.dark {
+  /* ------------------------------------------------------------------------
+     1. Surface Luminance Hierarchy (Single-layer workspace + crisp 1px borders)
+     ------------------------------------------------------------------------ */
+  --surface-0: #1c1d21; /* Canvas foundation */
+  --surface-1: #28292f; /* Workspace panels, cards, list containers */
+  --surface-2: #212228; /* Recessed inset / sidebar */
+  --surface-3: #2e2b42; /* Hover / secondary control strip */
+  --surface-4: #38344e; /* Selected row / popovers */
+  --surface-overlay: #28292f; /* Slide-over drawers and modals */
+
+  /* Canonical background bridges */
+  --background-default: var(--surface-0);
+  --background-inset: var(--surface-1);
+  --background-card: var(--surface-1);
+  --background-secondary: var(--surface-2);
+  --background-tertiary: var(--surface-3);
+  --bg-active: #38344e;
+
+  /* ------------------------------------------------------------------------
+     2. Structural 1px Borders
+     ------------------------------------------------------------------------ */
+  --border-subtle: #34353b; /* Internal hairline dividers */
+  --border-default: #393a42; /* Panel & control perimeters */
+  --border-strong: #51535f; /* Hover & active boundaries */
+  --border-focus: rgba(194, 183, 255, 0.72); /* Focus rings */
+
+  /* ------------------------------------------------------------------------
+     3. Typography Hierarchy (4.5:1+ body contrast)
+     ------------------------------------------------------------------------ */
+  --font-sans:
+    var(--font-geist-sans), Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: var(--font-geist-mono), "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+
+  --text-primary: #f1f0ed; /* Primary headings, task titles */
+  --text-secondary: #b0b1bb; /* Body text, metadata, secondary labels */
+  --text-tertiary: #9697a3; /* Supporting timestamps, subtle hints (>=4.5:1 on canvas) */
+  --text-muted: #8e909b; /* De-emphasized indicators, key hints */
+
+  /* ------------------------------------------------------------------------
+     4. Accent & Semantic Status Tokens
+     ------------------------------------------------------------------------ */
+  --accent-default: #c2b7ff;
+  --accent-cta: #bcb0ff;
+  --accent-hover: #d4cbff;
+  --accent-subtle: rgba(194, 183, 255, 0.14);
+  --accent-foreground: #201a39;
+
+  --color-truth-intention: #c2b7ff;
+  --color-truth-observation: #78d1b0;
+  --color-truth-reflection: #f0b27c;
+  --color-truth-retention: #79b9ef;
+
+  --color-truth-intention-subtle: rgba(194, 183, 255, 0.14);
+  --color-truth-observation-subtle: rgba(120, 209, 176, 0.14);
+  --color-truth-reflection-subtle: rgba(240, 178, 124, 0.14);
+  --color-truth-retention-subtle: rgba(121, 185, 239, 0.14);
+
+  --color-danger: #ffa382;
+  --color-danger-subtle: rgba(255, 163, 130, 0.14);
+  --color-warning: #e5c96b;
+  --color-warning-subtle: rgba(229, 201, 107, 0.14);
+  --color-success: #78d1b0;
+  --color-success-subtle: rgba(120, 209, 176, 0.14);
+
+  /* ------------------------------------------------------------------------
+     5. Motion, Z-Index, Shadows, Radii & Dimensions
+     ------------------------------------------------------------------------ */
+  --duration-fast: 120ms;
+  --duration-normal: 150ms;
+  --duration-slow: 180ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+
+  --z-base: 0;
+  --z-dock: 40;
+  --z-drawer-backdrop: 45;
+  --z-drawer: 50;
+  --z-popover: 60;
+  --z-tooltip: 70;
+  --z-toast: 80;
+
+  --shadow-drag: 0 10px 24px -6px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.12);
+
+  --radius-xs: 4px; /* Micro pills, tags */
+  --radius-sm: 6px; /* Control radius: buttons, inputs, rows */
+  --radius-md: 8px; /* Surface radius: panels, drawers, containers */
+  --radius-lg: 8px; /* Unified surface radius */
+  --radius-full: 9999px;
+
+  --panel-dock-height: 40px;
+  --panel-sidebar-width: 240px;
+  --panel-sidebar-collapsed: 56px;
+  --drawer-detail-width: 520px;
+}
+
+/* --------------------------------------------------------------------------
+   Light Theme Target
+   -------------------------------------------------------------------------- */
+[data-theme="light"],
+.light {
+  --surface-0: #f7f7f5; /* Canvas */
+  --surface-1: #ffffff; /* Workspace */
+  --surface-2: #efefec; /* Sidebar / subtle strip */
+  --surface-3: #f4f1fd; /* Hover control */
+  --surface-4: #eae7fb; /* Selection / active tint */
+  --surface-overlay: #ffffff;
+
+  --background-default: var(--surface-0);
+  --background-inset: var(--surface-1);
+  --background-card: var(--surface-1);
+  --background-secondary: var(--surface-2);
+  --background-tertiary: var(--surface-3);
+  --bg-active: #eae7fb;
+
+  --border-subtle: #dedfda;
+  --border-default: #e3e4df;
+  --border-strong: #c6c7c0;
+  --border-focus: rgba(93, 76, 198, 0.55);
+
+  --text-primary: #272723;
+  --text-secondary: #62645f;
+  --text-tertiary: #62645f;
+  --text-muted: #6c6e69;
+
+  --accent-default: #5d4cc6;
+  --accent-cta: #5f50c7;
+  --accent-hover: #4c3db4;
+  --accent-subtle: #eae7fb;
+  --accent-foreground: #ffffff;
+
+  --color-truth-intention: #5d4cc6;
+  --color-truth-observation: #228065;
+  --color-truth-reflection: #b7612e;
+  --color-truth-retention: #337fc0;
+
+  --color-truth-intention-subtle: #eae7fb;
+  --color-truth-observation-subtle: rgba(34, 128, 101, 0.12);
+  --color-truth-reflection-subtle: rgba(183, 97, 46, 0.12);
+  --color-truth-retention-subtle: rgba(51, 127, 192, 0.12);
+
+  --color-danger: #b14b27;
+  --color-danger-subtle: rgba(177, 75, 39, 0.12);
+  --color-warning: #967318;
+  --color-warning-subtle: rgba(150, 115, 24, 0.12);
+  --color-success: #228065;
+  --color-success-subtle: rgba(34, 128, 101, 0.12);
+
+  --shadow-drag: 0 10px 24px -6px rgba(30, 26, 20, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.08);
+}

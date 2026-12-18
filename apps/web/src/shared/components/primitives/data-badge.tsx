@@ -19,18 +19,18 @@ interface DataBadgeProps {
 }
 
 const variantStyles: Record<BadgeVariant, string> = {
-  default: "bg-bg-secondary text-text-muted border-border-subtle",
-  neutral: "bg-bg-secondary text-text-secondary border-border-subtle",
-  accent: "bg-text-primary/10 text-text-primary border-border-subtle",
-  success: "bg-bg-secondary text-text-primary border-border-strong",
-  warning: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20",
-  error: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20",
-  outline: "bg-transparent text-text-muted border-border-subtle",
+  default: "bg-bg-secondary text-text-secondary border-border-default",
+  neutral: "bg-bg-secondary text-text-secondary border-border-default",
+  accent: "bg-accent-subtle text-accent-default border-accent-default/25",
+  success: "bg-success/10 text-success border-success/25",
+  warning: "bg-warning/10 text-warning border-warning/25",
+  error: "bg-error/10 text-error border-error/25",
+  outline: "bg-transparent text-text-secondary border-border-default",
 };
 
 const sizeStyles = {
-  sm: "text-[10px] px-1.5 py-0.5 rounded",
-  md: "text-xs px-2 py-0.5 rounded-md",
+  sm: "text-[11px] px-1.5 py-0.5 rounded-[var(--radius-xs)]",
+  md: "text-xs px-2 py-0.5 rounded-[var(--radius-sm)]",
 };
 
 export function DataBadge({

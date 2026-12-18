@@ -1,6 +1,7 @@
 "use client";
 
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions, useQuery } from "@tanstack/react-query";
+import { isAuthError } from "@shared/api/client";
 import { getTasks, getTask, getTaskObservedActivity, getTaskScheduleHistory } from "./client";
 import type { TaskFilters } from "../types";
 
@@ -10,9 +11,10 @@ export const taskQueries = {
   list: (filters?: TaskFilters) =>
     queryOptions({
       queryKey: [...taskQueries.lists(), filters ?? {}] as const,
-      queryFn: () => getTasks(filters),
+      queryFn: ({ signal }) => getTasks(filters, signal),
+      placeholderData: keepPreviousData,
       staleTime: 5_000,
-      refetchInterval: 10_000,
+      refetchInterval: (query) => (isAuthError(query.state.error) ? false : 10_000),
     }),
   details: () => [...taskQueries.all(), "detail"] as const,
   detail: (id: string | null) =>

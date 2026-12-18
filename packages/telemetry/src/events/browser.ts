@@ -5,6 +5,7 @@ export type BrowserActivityData = {
   sanitizedUrl: string;
   pageTitle: string;
   audible?: boolean;
+  focused?: boolean;
   incognito?: boolean;
   tabCount?: number;
   idleState?: "active" | "idle";

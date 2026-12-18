@@ -16,17 +16,29 @@ export async function ingestTelemetryEvents(
   let count = 0;
 
   for (const event of events) {
-    const rawDataJson = JSON.stringify(event.data || {}).replace(/'/g, "''");
-    const app = (event.data as { application?: string }).application?.replace(/'/g, "''") ?? null;
-    const title = (event.data as { windowTitle?: string }).windowTitle?.replace(/'/g, "''") ?? null;
-    const afkState = (event.data as { state?: string }).state?.replace(/'/g, "''") ?? null;
-    const domain = (event.data as { domain?: string }).domain?.replace(/'/g, "''") ?? null;
-    const sanitizedUrl = (event.data as { sanitizedUrl?: string }).sanitizedUrl?.replace(/'/g, "''") ?? null;
-    const pageTitle = (event.data as { pageTitle?: string }).pageTitle?.replace(/'/g, "''") ?? null;
+    const rawObj = (event.data && typeof event.data === "object" ? event.data : {}) as Record<
+      string,
+      unknown
+    >;
+    const rawDataJson = JSON.stringify(rawObj).replace(/'/g, "''");
+    const strOrNull = (val: unknown) => (typeof val === "string" ? val.replace(/'/g, "''") : null);
+    const app = strOrNull(rawObj.application);
+    const title = strOrNull(rawObj.windowTitle);
+    const afkState = strOrNull(rawObj.state);
+    const domain = strOrNull(rawObj.domain);
+    const sanitizedUrl = strOrNull(rawObj.sanitizedUrl);
+    const pageTitle = strOrNull(rawObj.pageTitle);
+    const durationMs = Number.isFinite(event.durationMs) ? Math.round(event.durationMs) : 0;
 
-    const collector = event.provenance?.collector ? `'${event.provenance.collector.replace(/'/g, "''")}'` : "NULL";
-    const collectorName = event.provenance?.collectorName ? `'${event.provenance.collectorName.replace(/'/g, "''")}'` : "NULL";
-    const bucketId = event.provenance?.bucketId ? `'${event.provenance.bucketId.replace(/'/g, "''")}'` : "NULL";
+    const collector = event.provenance?.collector
+      ? `'${event.provenance.collector.replace(/'/g, "''")}'`
+      : "NULL";
+    const collectorName = event.provenance?.collectorName
+      ? `'${event.provenance.collectorName.replace(/'/g, "''")}'`
+      : "NULL";
+    const bucketId = event.provenance?.bucketId
+      ? `'${event.provenance.bucketId.replace(/'/g, "''")}'`
+      : "NULL";
 
     const sql = `
       INSERT OR REPLACE INTO telemetry_events (
@@ -54,7 +66,7 @@ export async function ingestTelemetryEvents(
         '${event.installationId.replace(/'/g, "''")}',
         '${event.eventType}',
         TIMESTAMPTZ '${event.timestamp}',
-        ${event.durationMs},
+        ${durationMs},
         ${app ? `'${app}'` : "NULL"},
         ${title ? `'${title}'` : "NULL"},
         ${afkState ? `'${afkState}'` : "NULL"},
@@ -93,7 +105,8 @@ export async function updateTelemetryEvent(
   const title = (data as { windowTitle?: string })?.windowTitle?.replace(/'/g, "''") ?? null;
   const afkState = (data as { state?: string })?.state?.replace(/'/g, "''") ?? null;
   const domain = (data as { domain?: string })?.domain?.replace(/'/g, "''") ?? null;
-  const sanitizedUrl = (data as { sanitizedUrl?: string })?.sanitizedUrl?.replace(/'/g, "''") ?? null;
+  const sanitizedUrl =
+    (data as { sanitizedUrl?: string })?.sanitizedUrl?.replace(/'/g, "''") ?? null;
   const pageTitle = (data as { pageTitle?: string })?.pageTitle?.replace(/'/g, "''") ?? null;
   const rawDataJson = data ? JSON.stringify(data).replace(/'/g, "''") : null;
 
@@ -121,4 +134,3 @@ export async function updateTelemetryEventDuration(
 ): Promise<void> {
   return updateTelemetryEvent(client, userId, eventId, durationMs);
 }
-

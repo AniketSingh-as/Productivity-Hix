@@ -1,1049 +1,817 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
-import { format } from "date-fns";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
-  Plus,
-  CheckCircle2,
-  Circle,
-  Clock,
-  Play,
-  Pause,
-  ArrowRight,
-  Target,
-  ListTodo,
-  Edit3,
+  AlertTriangle,
   Calendar,
-  Check,
-  Radio,
-  Trash2,
+  ChevronDown,
+  ChevronRight,
+  ListTodo,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  RefreshCw,
 } from "lucide-react";
-import Link from "next/link";
-import { PageContainer, PageHeader, Section, SectionHeader } from "@shared/components/layout";
-import { DailyPlanView } from "./daily-plan-view";
-import { EmptyState, PriorityBadge } from "@shared/components/primitives";
-import { TaskDetailDrawer } from "@features/tasks/components/task-detail-drawer";
-import { ConfirmDiscardModal } from "@features/tasks/components/confirm-discard-modal";
-import { FocusReflectionModal } from "@features/tasks/components/focus-reflection-modal";
-import { PlannedFocusPicker } from "@features/tasks/components/planned-focus-picker";
-import { useTasksList } from "@features/tasks/api/queries";
-import { createTask, updateTask } from "@features/tasks/api/client";
+import type { GoalOutcome, Task, TaskPriority } from "@repo/types";
 import {
-  useActiveSession,
-  sessionQueries,
-} from "@features/sessions/api/queries";
-import {
-  createSession,
-  finishSession,
-  pauseSession,
-  resumeSession,
-  deleteSession,
-} from "@features/sessions/api/client";
-import { ApiClientError } from "@shared/api/client";
+  ConfirmDiscardModal,
+  FloatingMenu,
+  FocusReflectionModal,
+  ScheduleDayPicker,
+  TaskDetailDrawer,
+  useCreateTaskMutation,
+  useDeleteTaskMutation,
+  useTasksList,
+  useUpdateTaskMutation,
+} from "@features/tasks";
+import { useActiveFocusSession, useSessionsList } from "@features/sessions";
+import { useUserPreferences } from "@features/settings";
 import { useTodayPlan } from "../api/queries";
 import { useSavePlan, useUpdateGoalOutcome } from "../api/mutations";
-import { useLiveTelemetry } from "@features/timeline/hooks/use-live-telemetry";
-import { useActivitySummary } from "@features/dashboard/api/queries";
-import { resolveProductiveDay, formatProductiveDateLabel, type Task } from "@repo/types";
-import { isOverdueTask, isTodayTask, resolveTargetDate } from "@features/tasks/lib/task-scopes";
-import { useQueryClient } from "@tanstack/react-query";
+import {
+  buildTodayWorklist,
+  formatFullDayHeading,
+  formatMinutesCompact,
+  resolveTodayContext,
+  type GoalColorRole,
+} from "../lib/today-plan";
+import { buildScheduledBlocks } from "../lib/today-schedule";
+import { GOAL_PALETTE_CLASSES } from "../lib/today-theme";
+import { DailyShutdownDrawer } from "./daily-shutdown-drawer";
+import { PlanTodayDrawer } from "./plan-today-drawer";
+import { TodayContextRail, TodayMobileFocusBar } from "./today-context-rail";
+import { TodayInlineComposer } from "./today-inline-composer";
+import { TodayScheduleView } from "./today-schedule-view";
+import { TodayTaskRow } from "./today-task-row";
+
+export type TodayTab = "plan" | "schedule";
 
 export function TodayView() {
-  const queryClient = useQueryClient();
-  const [showDiscardModal, setShowDiscardModal] = useState(false);
-  const hasNotifiedRef = useRef<string | null>(null);
-
-  // Queries
-  const planQuery = useTodayPlan();
-  const tasksQuery = useTasksList();
-  const activityQuery = useActivitySummary();
-  const telemetry = useLiveTelemetry();
-
-  // Mutations
-  const savePlanMutation = useSavePlan();
-  const updateOutcomeMutation = useUpdateGoalOutcome();
-
-  // Focus Session execution state
-  const [sessionActive, setSessionActive] = useState(false);
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
-  const [isPaused, setIsPaused] = useState(false);
-  const [selectedTask, setSelectedTask] = useState<Task | null>(null);
+  const [activeTab, setActiveTab] = useState<TodayTab>("plan");
+  const [showPlanDrawer, setShowPlanDrawer] = useState(false);
+  const [showReviewDrawer, setShowReviewDrawer] = useState(false);
+  const [showCompleted, setShowCompleted] = useState(false);
+  const [isAddingTask, setIsAddingTask] = useState(false);
+  const [addingGoalId, setAddingGoalId] = useState<string>("");
   const [editingTask, setEditingTask] = useState<Task | null>(null);
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [sessionPending, setSessionPending] = useState(false);
-  const [sessionError, setSessionError] = useState<string | null>(null);
+  const [pickingDateTask, setPickingDateTask] = useState<Task | null>(null);
+  const [showDiscardModal, setShowDiscardModal] = useState(false);
   const [reflectionSession, setReflectionSession] = useState<{
     id: string;
     taskId?: string | null;
     taskTitle?: string | null;
     durationSeconds?: number | null;
   } | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  const activeSessionQuery = useActiveSession();
-  const serverActiveSession = activeSessionQuery.data;
+  const editPlanBtnRef = useRef<HTMLButtonElement | null>(null);
+  const reviewGoalsBtnRef = useRef<HTMLButtonElement | null>(null);
 
-  // Quick Add Task state
-  const [isAddingTask, setIsAddingTask] = useState(false);
-  const [newTaskTitle, setNewNewTaskTitle] = useState("");
-  const [newTaskDuration, setNewTaskDuration] = useState<number | null>(null);
-  const [newTaskGoalId, setNewTaskGoalId] = useState<string>("");
-  const [newTaskDueDate, setNewTaskDueDate] = useState<string>("");
-
-  const plan = planQuery.data;
-  const goals = plan?.goals ?? [];
-  const independentTasks = plan?.independentTasks ?? [];
-
-  // Date context (canonical scope helpers keep Today/Tasks/Home identical).
-  const localTodayDate = resolveProductiveDay(new Date());
-  const targetDate = resolveTargetDate(plan?.date, localTodayDate);
-  const dateFormatted = formatProductiveDateLabel(targetDate);
-  const goalIdSet = React.useMemo(() => new Set(goals.map((g) => g.id)), [goals]);
-
-  const rawTasks = tasksQuery.data ?? [];
-
-  // Overdue / Missed tasks from previous days
-  const overdueTasks = React.useMemo(() => {
-    return rawTasks.filter((t) => isOverdueTask(t, targetDate, goalIdSet));
-  }, [rawTasks, targetDate, goalIdSet]);
-
-  // Tasks belonging specifically to Today (cancelled tasks are never actionable here)
-  const tasks = React.useMemo(() => {
-    const priorityWeight = { high: 3, medium: 2, low: 1, none: 0 };
-    return rawTasks
-      .filter((t) => {
-        if (t.status === "cancelled") return false;
-        return isTodayTask(t, targetDate, goalIdSet);
-      })
-      .sort((a, b) => {
-        const pDiff = (priorityWeight[b.priority || "none"] || 0) - (priorityWeight[a.priority || "none"] || 0);
-        if (pDiff !== 0) return pDiff;
-        return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
-      });
-  }, [rawTasks, targetDate, goalIdSet]);
-
-  // Group tasks that have a goalId not present in today's daily plan goals (e.g. goals from prior days or ongoing goals)
-  const otherGoalGroups = React.useMemo(() => {
-    const groups = new Map<string, { goalId: string; goalTitle: string; tasks: Task[] }>();
-    for (const t of tasks) {
-      if (t.goalId && !goalIdSet.has(t.goalId)) {
-        const existing = groups.get(t.goalId);
-        if (existing) {
-          existing.tasks.push(t);
-        } else {
-          groups.set(t.goalId, {
-            goalId: t.goalId,
-            goalTitle: t.goalTitle || "Ongoing Goal",
-            tasks: [t],
-          });
-        }
-      }
-    }
-    return Array.from(groups.values());
-  }, [tasks, goalIdSet]);
-
-  // Handler to roll over overdue tasks to today
-  const handleRollOverOverdue = async () => {
-    for (const t of overdueTasks) {
-      await updateTask(t.id, { productiveDate: targetDate });
-    }
-    queryClient.invalidateQueries({ queryKey: ["tasks"] });
-    queryClient.invalidateQueries({ queryKey: ["plans"] });
-  };
-
-  // Sync with server active session state (cross-synced with extension).
-  // Display only: linking/attribution always derive from serverActiveSession
-  // at use time, never from retained selection state.
-  useEffect(() => {
-    if (serverActiveSession && !serverActiveSession.endedAt) {
-      setSessionActive(true);
-      setActiveSessionId(serverActiveSession.id);
-      setIsPaused(Boolean(serverActiveSession.isPaused));
-
-      if (serverActiveSession.taskId) {
-        const found = rawTasks.find((t) => t.id === serverActiveSession.taskId);
-        if (found) setSelectedTask(found);
-      } else {
-        setSelectedTask(null);
-      }
-
-      if (serverActiveSession.isPaused) {
-        setElapsedSeconds(serverActiveSession.durationSeconds ?? 0);
-      } else {
-        const startMs = Date.parse(serverActiveSession.lastResumedAt ?? serverActiveSession.startedAt);
-        const segment = Number.isFinite(startMs)
-          ? Math.max(0, Math.round((Date.now() - startMs) / 1000))
-          : 0;
-        setElapsedSeconds((serverActiveSession.durationSeconds ?? 0) + segment);
-      }
-    } else if (serverActiveSession === null && sessionActive) {
-      setSessionActive(false);
-      setActiveSessionId(null);
-      setSelectedTask(null);
-      setElapsedSeconds(0);
-      setIsPaused(false);
-    }
-  }, [serverActiveSession, rawTasks]);
-
-  // Authoritative task for the live session, resolved fresh from query
-  // data — the retained selectedTask may be stale (or belong to a previous
-  // session) and must never decide attribution or lifecycle writes.
-  const serverTask = serverActiveSession?.taskId
-    ? (rawTasks.find((t) => t.id === serverActiveSession.taskId) ?? null)
-    : null;
-
-  // Session target for display: the PERSISTED session target only. The
-  // linked task's plan estimates the whole task (a different concept) and
-  // is never substituted here; unset renders as "Target not set" and no
-  // target-reached notification fires.
-  const displayTargetMinutes = serverActiveSession?.targetDurationMinutes ?? null;
-
-  // Wake resync: refresh authoritative session state when the tab becomes
-  // visible or connectivity returns, so a pre-sleep frozen display converges
-  // on server truth immediately instead of lingering until the next poll.
-  useEffect(() => {
-    const resync = () => {
-      queryClient.invalidateQueries({ queryKey: sessionQueries.active().queryKey });
-      queryClient.invalidateQueries({ queryKey: sessionQueries.lists() });
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") resync();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("online", resync);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("online", resync);
-    };
-  }, [queryClient]);
-
-  // Restoring state: while the active query never resolved, a live session
-  // may exist. Never render "Up next" as "no session" here.
-  const isRestoringToday =
-    activeSessionQuery.isLoading && !serverActiveSession && !activeSessionId;
-
-  // Elapsed timer ticker (only ticks when active and not paused)
-  useEffect(() => {
-    let interval: NodeJS.Timeout | null = null;
-    if (sessionActive && !isPaused) {
-      interval = setInterval(() => {
-        setElapsedSeconds((prev) => prev + 1);
-      }, 1000);
-    }
-    return () => {
-      if (interval) clearInterval(interval);
-    };
-  }, [sessionActive, isPaused]);
-
-  // Initialize due date to today's productive date when targetDate is ready
-  useEffect(() => {
-    if (!newTaskDueDate && targetDate) {
-      setNewTaskDueDate(targetDate);
-    }
-  }, [targetDate, newTaskDueDate]);
-
-  const totalActiveMinutes = activityQuery.data?.activeTime
-    ? Math.round(activityQuery.data.activeTime / 60)
-    : 0;
-
-  const sessionsCount = activityQuery.data?.sessions ?? 0;
-  const tasksCompletedCount = tasks.filter((t) => t.status === "done").length;
-
-  // Next actionable task (first incomplete task)
-  const nextUpTask = tasks.find((t) => t.status !== "done");
-
-  const incompleteCount = tasks.filter((t) => t.status !== "done").length;
-  // Budget math over unknowns: only user-estimated tasks sum; the uncovered
-  // portion surfaces as "N of M estimated" instead of a fabricated total.
-  const estimatedTasks = tasks.filter((t) => t.plannedDurationMinutes != null);
-  const plannedMinutesTotal = estimatedTasks.reduce(
-    (sum, t) => sum + (t.plannedDurationMinutes as number),
-    0,
+  // Authoritative user timezone + productive-day boundary preferences
+  const prefsQuery = useUserPreferences();
+  const prefsSettled = prefsQuery.data !== undefined || prefsQuery.isError;
+  const todayCtx = useMemo(
+    () => resolveTodayContext(prefsQuery.data),
+    [prefsQuery.data],
   );
 
-  // Shared Today task row (goal-grouped and independent lists render identically)
-  const renderTodayTaskRow = (task: Task) => {
-    const isDone = task.status === "done";
+  // Primary data sources (resolved after preferences are known)
+  const planQuery = useTodayPlan(todayCtx.targetDate, {
+    timezone: todayCtx.timezone,
+    boundary: todayCtx.boundary,
+    enabled: prefsSettled,
+  });
+  const tasksQuery = useTasksList();
+  const sessionsQuery = useSessionsList();
+  const focus = useActiveFocusSession();
+
+  // Mutations
+  const createTaskMutation = useCreateTaskMutation();
+  const updateTaskMutation = useUpdateTaskMutation();
+  const deleteTaskMutation = useDeleteTaskMutation();
+  const savePlanMutation = useSavePlan();
+  const updateOutcomeMutation = useUpdateGoalOutcome();
+
+  const worklist = useMemo(
+    () =>
+      buildTodayWorklist({
+        targetDate: todayCtx.targetDate,
+        dayOptions: todayCtx.dayOptions,
+        plan: planQuery.data,
+        tasks: tasksQuery.data,
+        sessions: sessionsQuery.data,
+        activeSession: focus.session,
+      }),
+    [
+      todayCtx.targetDate,
+      todayCtx.dayOptions,
+      planQuery.data,
+      tasksQuery.data,
+      sessionsQuery.data,
+      focus.session,
+    ],
+  );
+
+  const scheduleSummary = useMemo(
+    () =>
+      buildScheduledBlocks({
+        tasks: worklist.openOrderedTasks,
+        targetDate: worklist.targetDate,
+        dayOptions: worklist.dayOptions,
+        goalColorMap: worklist.goalColorMap,
+      }),
+    [
+      worklist.openOrderedTasks,
+      worklist.targetDate,
+      worklist.dayOptions,
+      worklist.goalColorMap,
+    ],
+  );
+
+  const activeGoals = useMemo(
+    () => worklist.goalGroups.map((g) => g.goal),
+    [worklist.goalGroups],
+  );
+
+  // Keep inspector synced with latest task snapshot from worklist/tasks
+  const selectedTaskResolved = useMemo(() => {
+    if (!editingTask) return null;
     return (
-      <div
-        key={task.id}
-        className="group flex items-center justify-between px-5 py-3 hover:bg-bg-secondary/30 transition-colors"
-      >
-        <div className="flex items-center gap-3 min-w-0 flex-1">
-          <button
-            type="button"
-            onClick={() => handleToggleTask(task)}
-            aria-label={isDone ? `Mark incomplete: ${task.title}` : `Mark complete: ${task.title}`}
-            className="text-text-muted hover:text-text-primary transition-colors shrink-0 cursor-pointer"
-          >
-            {isDone ? (
-              <CheckCircle2 className="w-4 h-4 text-text-primary fill-text-primary/20" />
-            ) : (
-              <Circle className="w-4 h-4" />
-            )}
-          </button>
-          <span
-            onClick={() => setEditingTask(task)}
-            className={`text-sm truncate cursor-pointer transition-colors ${
-              isDone
-                ? "text-text-muted line-through opacity-70"
-                : "text-text-primary hover:text-text-secondary"
-            }`}
-            title="Click to view details"
-          >
-            {task.title}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2.5 shrink-0 ml-3">
-          <div className={`flex items-center justify-end w-[60px] sm:w-[70px] ${isDone ? "opacity-60" : ""}`}>
-            {task.dueAt && (
-              <span className="inline-flex items-center gap-1 text-[11px] sm:text-xs text-text-muted font-mono whitespace-nowrap">
-                <Calendar size={11} />
-                {format(new Date(task.dueAt), "MMM d")}
-              </span>
-            )}
-          </div>
-          <div className={`flex items-center justify-end w-[35px] sm:w-[45px] ${isDone ? "opacity-60" : ""}`}>
-            {task.plannedDurationMinutes && (
-              <span className="text-[11px] sm:text-xs font-mono text-text-muted">
-                {task.plannedDurationMinutes}m
-              </span>
-            )}
-          </div>
-          <div className={`flex justify-end w-[55px] sm:w-[65px] ${isDone ? "opacity-60" : ""}`}>
-            <PriorityBadge priority={task.priority} />
-          </div>
-          <button
-            type="button"
-            onClick={() => setEditingTask(task)}
-            className="p-1.5 opacity-0 group-hover:opacity-100 hover:bg-bg-secondary text-text-muted hover:text-text-primary rounded transition-all cursor-pointer"
-            title="Edit task"
-          >
-            <Edit3 size={13} />
-          </button>
-          <div className="flex justify-end w-[65px] sm:w-[75px]">
-            {!sessionActive && !isDone && (
-              <button
-                type="button"
-                onClick={() => handleStartTaskFocus(task)}
-                className="inline-flex items-center gap-1 text-xs text-text-primary hover:text-text-secondary px-2.5 py-1 rounded bg-bg-secondary border border-border-subtle hover:border-border-hover cursor-pointer transition-colors"
-              >
-                <Play size={10} className="fill-current" />
-                <span>Focus</span>
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
+      (tasksQuery.data ?? []).find((t) => t.id === editingTask.id) ?? editingTask
     );
-  };
+  }, [editingTask, tasksQuery.data]);
 
-  const formatElapsed = (seconds: number) => {
-    const s = Math.abs(seconds);
-    const hours = Math.floor(s / 3600);
-    const mins = Math.floor((s % 3600) / 60);
-    const secs = s % 60;
-    if (hours > 0) {
-      return `${hours}:${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
-    }
-    return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
-  };
+  const fullDateHeading = formatFullDayHeading(todayCtx.targetDate);
+  const mobileDateHeading = useMemo(() => {
+    const [y, m, d] = todayCtx.targetDate.split("-").map(Number);
+    if (!y || !m || !d) return fullDateHeading;
+    const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+    return dt.toLocaleDateString("en-US", {
+      weekday: "short",
+      day: "numeric",
+      month: "long",
+      timeZone: "UTC",
+    });
+  }, [todayCtx.targetDate, fullDateHeading]);
 
-  // Trigger web notification when target is reached
-  useEffect(() => {
-    if (!sessionActive || isPaused) return;
-    if (displayTargetMinutes == null) return;
-    const targetSec = displayTargetMinutes * 60;
-    if (elapsedSeconds >= targetSec && activeSessionId && hasNotifiedRef.current !== activeSessionId) {
-      hasNotifiedRef.current = activeSessionId;
-      if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
-        const title = serverTask?.title || serverActiveSession?.taskTitle || "Focus Session";
-        try {
-          new Notification("Focus Target Reached!", {
-            body: `Completed planned ${displayTargetMinutes}m on "${title}". Continue in flow or wrap up & reflect.`,
-            icon: "/icon.png",
-          });
-        } catch {}
-      }
-    }
-  }, [sessionActive, isPaused, elapsedSeconds, activeSessionId, serverActiveSession, serverTask, displayTargetMinutes]);
+  const isInitialLoading =
+    !prefsSettled ||
+    (planQuery.isLoading && planQuery.data === undefined) ||
+    (tasksQuery.isLoading && tasksQuery.data === undefined);
 
-  // Handler to toggle task done/todo
-  const handleToggleTask = async (task: Task) => {
-    const nextStatus = task.status === "done" ? "todo" : "done";
-    await updateTask(task.id, { status: nextStatus });
-    queryClient.invalidateQueries({ queryKey: ["tasks"] });
-    queryClient.invalidateQueries({ queryKey: ["plans"] });
-  };
+  const isBlockingError =
+    (planQuery.isError && planQuery.data === undefined) ||
+    (tasksQuery.isError && tasksQuery.data === undefined);
 
-  // Handler to start focus on a specific task
-  const handleStartTaskFocus = async (task: Task) => {
-    if (activeSessionId || sessionPending) return;
-    setSelectedTask(task);
-    setSessionError(null);
-    setSessionPending(true);
-    try {
-      // No explicit target picker exists on this quick-start path, so the
-      // session starts open-ended. The task's planned duration estimates the
-      // whole task and must not be stored as this block's target.
-      const session = await createSession({
-        taskId: task.id,
-        targetDurationMinutes: null,
-        notes: `Focus on ${task.title}`,
-        startedAt: new Date().toISOString(),
+  const hasBackgroundSyncError =
+    !isBlockingError && (planQuery.isError || tasksQuery.isError);
+
+  const handleCreateTask = useCallback(
+    async (input: {
+      title: string;
+      plannedDurationMinutes: number | null;
+      dueAt: string | null;
+      goalId: string | null;
+      priority: TaskPriority;
+      productiveDate: string;
+    }) => {
+      setActionError(null);
+      await createTaskMutation.mutateAsync({
+        title: input.title,
+        plannedDurationMinutes: input.plannedDurationMinutes,
+        dueAt: input.dueAt,
+        goalId: input.goalId,
+        priority: input.priority,
+        productiveDate: input.productiveDate,
       });
-      setActiveSessionId(session.id);
-      setSessionActive(true);
-      setIsPaused(false);
-      setElapsedSeconds(0);
-      await updateTask(task.id, { status: "in_progress" });
-      queryClient.invalidateQueries({ queryKey: ["tasks"] });
-      queryClient.invalidateQueries({ queryKey: ["sessions"] });
-    } catch (err) {
-      // 409 = live session already held elsewhere: converge on it instead of
-      // forking a duplicate. Any other failure leaves us inactive; the sync
-      // effect surfaces a server session if one was actually created.
-      queryClient.invalidateQueries({ queryKey: sessionQueries.active().queryKey });
-      queryClient.invalidateQueries({ queryKey: ["sessions"] });
-      if (err instanceof ApiClientError && err.status === 409) {
-        setSessionError("A focus session is already active — showing it instead.");
+    },
+    [createTaskMutation],
+  );
+
+  const handleToggleDone = useCallback(
+    async (task: Task) => {
+      setActionError(null);
+      const nextStatus = task.status === "done" ? "todo" : "done";
+      try {
+        await updateTaskMutation.mutateAsync({
+          id: task.id,
+          input: { status: nextStatus },
+        });
+      } catch (err) {
+        setActionError(
+          err instanceof Error ? err.message : "Could not update task status.",
+        );
       }
-      setSessionActive(false);
-    } finally {
-      setSessionPending(false);
-    }
-  };
+    },
+    [updateTaskMutation],
+  );
 
-  // Handler to pause focus. Local state flips ONLY after the server confirms:
-  // flipping first and failing silently is what desyncs the timer display.
-  const handlePauseFocus = async () => {
-    if (!activeSessionId || sessionPending) return;
-    setSessionError(null);
-    setSessionPending(true);
-    try {
-      await pauseSession(activeSessionId);
-      setIsPaused(true);
-      queryClient.invalidateQueries({ queryKey: ["sessions"] });
-    } catch {
-      setSessionError("The session could not be paused. Please try again.");
-    } finally {
-      setSessionPending(false);
-    }
-  };
+  const handleReschedule = useCallback(
+    async (task: Task, dateKey: string | null) => {
+      setActionError(null);
+      const clearsScheduleTime =
+        task.plannedStart && dateKey !== todayCtx.targetDate;
+      try {
+        await updateTaskMutation.mutateAsync({
+          id: task.id,
+          input: {
+            productiveDate: dateKey,
+            ...(clearsScheduleTime ? { plannedStart: null } : {}),
+          },
+        });
+      } catch (err) {
+        setActionError(
+          err instanceof Error
+            ? err.message
+            : "Could not reschedule task. Previous date preserved.",
+        );
+      }
+    },
+    [todayCtx.targetDate, updateTaskMutation],
+  );
 
-  // Handler to resume focus (same confirm-then-flip discipline as pause).
-  const handleResumeFocus = async () => {
-    if (!activeSessionId || sessionPending) return;
-    setSessionError(null);
-    setSessionPending(true);
-    try {
-      await resumeSession(activeSessionId);
-      setIsPaused(false);
-      queryClient.invalidateQueries({ queryKey: ["sessions"] });
-    } catch {
-      setSessionError("The session could not be resumed. Please try again.");
-    } finally {
-      setSessionPending(false);
-    }
-  };
+  const handleUpdateScheduleTask = useCallback(
+    async (
+      task: Task,
+      patch: {
+        productiveDate?: string | null;
+        plannedStart?: string | null;
+        plannedDurationMinutes?: number | null;
+      },
+    ): Promise<Task> => {
+      setActionError(null);
+      return updateTaskMutation.mutateAsync({
+        id: task.id,
+        input: patch,
+      });
+    },
+    [updateTaskMutation],
+  );
 
-  // Handler to complete focus session.
-  // Completing a session NEVER completes the task: a focus block is one
-  // execution unit, the task is the larger unit of work. Reflection
-  // attribution comes from the authoritative finished record, never from
-  // retained local selection.
-  const handleCompleteFocus = async () => {
-    if (!activeSessionId || sessionPending) return;
-    setSessionError(null);
-    setSessionPending(true);
-    try {
-      const finished = await finishSession(activeSessionId, "Completed intentional focus block");
+  const handleDeleteTask = useCallback(
+    async (task: Task) => {
+      setActionError(null);
+      try {
+        await deleteTaskMutation.mutateAsync(task.id);
+        if (editingTask?.id === task.id) setEditingTask(null);
+      } catch (err) {
+        setActionError(
+          err instanceof Error ? err.message : "Could not delete task.",
+        );
+      }
+    },
+    [deleteTaskMutation, editingTask?.id],
+  );
+
+  const handleRollOverAllOverdue = useCallback(async () => {
+    setActionError(null);
+    for (const item of worklist.overdueCarryover) {
+      await updateTaskMutation.mutateAsync({
+        id: item.task.id,
+        input: {
+          productiveDate: todayCtx.targetDate,
+          ...(item.task.plannedStart ? { plannedStart: null } : {}),
+        },
+      });
+    }
+  }, [todayCtx.targetDate, updateTaskMutation, worklist.overdueCarryover]);
+
+  const handleStartTaskFocus = useCallback(
+    async (task: Task) => {
+      // Explicit Start without a target picker persists targetDurationMinutes: null
+      await focus.startFocus({ kind: "task", taskId: task.id }, null);
+    },
+    [focus],
+  );
+
+  const handleFinishSession = useCallback(async () => {
+    const finished = await focus.finishFocus();
+    if (finished) {
       setReflectionSession({
         id: finished.id,
         taskId: finished.taskId ?? null,
         taskTitle: finished.taskTitle ?? finished.notes ?? null,
         durationSeconds: finished.durationSeconds ?? 0,
       });
-      setSessionActive(false);
-      setActiveSessionId(null);
-      setSelectedTask(null);
-      setIsPaused(false);
-      setElapsedSeconds(0);
-      queryClient.invalidateQueries({ queryKey: ["tasks"] });
-      queryClient.invalidateQueries({ queryKey: ["sessions"] });
-      queryClient.invalidateQueries({ queryKey: ["plans"] });
-      queryClient.invalidateQueries({ queryKey: ["activity"] });
-    } catch {
-      setSessionError("The session could not be completed. Please try again.");
-    } finally {
-      setSessionPending(false);
     }
-  };
+  }, [focus]);
 
-  // Handler to prompt discard focus session
-  const handleDiscardFocus = () => {
-    if (!activeSessionId) return;
-    setShowDiscardModal(true);
-  };
+  const handleConfirmDiscard = useCallback(async () => {
+    const ok = await focus.discardFocus();
+    if (ok) setShowDiscardModal(false);
+  }, [focus]);
 
-  const handleConfirmDiscard = async () => {
-    if (!activeSessionId) return;
-    try {
-      await deleteSession(activeSessionId);
-    } catch (e) {
-      console.error("Failed to discard session:", e);
-    }
-    setShowDiscardModal(false);
-    setSessionActive(false);
-    setActiveSessionId(null);
-    setSelectedTask(null);
-    setIsPaused(false);
-    setElapsedSeconds(0);
-    queryClient.invalidateQueries({ queryKey: ["tasks"] });
-    queryClient.invalidateQueries({ queryKey: ["sessions"] });
-  };
-
-  // Quick Add Task for Today handler
-  const handleCreateTaskForToday = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newTaskTitle.trim()) return;
-
-    // Blank estimate stays blank: the fast estimate is a guess the user
-    // stated, not a 30m default the picker invented (CS-4).
-    const created = await createTask({
-      title: newTaskTitle.trim(),
-      plannedDurationMinutes: newTaskDuration && newTaskDuration > 0 ? newTaskDuration : null,
-      goalId: newTaskGoalId ? newTaskGoalId : null,
-      productiveDate: targetDate,
-      dueAt: newTaskDueDate ? new Date(`${newTaskDueDate}T23:59:59`).toISOString() : undefined,
-    });
-
-    setNewNewTaskTitle("");
-    setNewTaskDuration(null);
-    setIsAddingTask(false);
-    queryClient.invalidateQueries({ queryKey: ["tasks"] });
-    queryClient.invalidateQueries({ queryKey: ["plans"] });
-    if (!selectedTask) {
-      setSelectedTask(created);
-    }
-  };
+  const showHeaderPlanActions =
+    !isInitialLoading &&
+    (!worklist.isGenuinelyEmpty || activeGoals.length > 0 || activeTab === "schedule");
 
   return (
-    <PageContainer>
-      {/* 1. Header with Productive Date Context */}
-      <PageHeader
-        title="Today"
-        subtitle={dateFormatted}
-        breadcrumbs={[
-          { label: "Home", href: "/" },
-          { label: "Today" },
-        ]}
-      />
+    <div className="min-h-[calc(100dvh-3.5rem)] lg:min-h-dvh w-full bg-tasks-canvas text-tasks-text px-4 sm:px-6 lg:px-8 pt-6 sm:pt-7 pb-10">
+      {/* Row 1: Compact Header (Heading + Date left, Review goals + Edit plan right) */}
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-baseline gap-3.5 min-w-0">
+          <h1 className="text-[28px] leading-[34px] font-semibold tracking-[-0.025em] text-tasks-text">
+            Today
+          </h1>
+          <span className="hidden sm:inline text-[14px] leading-[20px] text-tasks-muted">
+            {fullDateHeading}
+          </span>
+        </div>
 
-      {/* Overdue Tasks Alert Strip */}
-      {overdueTasks.length > 0 && (
-        <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-700 dark:text-amber-300">
-          <div className="flex items-center gap-2">
-            <Clock size={14} className="text-amber-500 shrink-0" />
-            <span>
-              You have <strong>{overdueTasks.length} incomplete {overdueTasks.length === 1 ? "task" : "tasks"}</strong> from previous days.
-            </span>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
+        {showHeaderPlanActions && (
+          <div className="flex items-center gap-4 shrink-0">
             <button
+              ref={reviewGoalsBtnRef}
               type="button"
-              onClick={handleRollOverOverdue}
-              className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-200 font-medium transition-colors cursor-pointer"
+              onClick={() => setShowReviewDrawer(true)}
+              className="hidden sm:inline-flex items-center text-[13.5px] font-medium text-tasks-muted hover:text-tasks-text transition-colors duration-150 cursor-pointer py-1.5 rounded-[6px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tasks-accent"
             >
-              Reschedule all to Today
+              Review goals
             </button>
-            <Link
-              href="/tasks"
-              className="px-2.5 py-1 rounded border border-amber-500/30 hover:bg-amber-500/15 text-amber-800 dark:text-amber-200 font-medium transition-colors"
-            >
-              View in Tasks →
-            </Link>
-          </div>
-        </div>
-      )}
 
-      {/* 2. DAILY PLAN (0..N Goals, associated Tasks, independent Tasks) */}
-      <Section>
-        <DailyPlanView
-          date={targetDate}
-          hasPlan={plan?.hasPlan ?? false}
-          goals={goals}
-          independentTasks={independentTasks}
-          todayTaskCount={tasks.filter((t) => t.status !== "done").length}
-          isLoading={planQuery.isLoading}
-          onSavePlan={async (updatedGoals) => {
-            await savePlanMutation.mutateAsync({
-              date: targetDate,
-              goals: updatedGoals,
-            });
-          }}
-          onAssessOutcome={async (goalId, outcome) => {
-            await updateOutcomeMutation.mutateAsync({ goalId, outcome });
-          }}
-          onToggleTask={handleToggleTask}
-        />
-      </Section>
-
-      {/* 3. EXECUTION STRIP (Active Focus Session or Next Up Quick Focus) */}
-      {sessionError && (
-        <div
-          role="alert"
-          className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-600 dark:text-red-400"
-        >
-          {sessionError}
-        </div>
-      )}
-      {isRestoringToday ? (
-        <Section>
-          <div
-            className="rounded-xl border border-border-subtle bg-bg-card p-5 space-y-2 animate-pulse"
-            role="status"
-            aria-label="Restoring focus session"
-          >
-            <span className="text-xs font-medium text-text-muted">
-              Restoring focus session…
-            </span>
-            <p className="text-[11px] text-text-muted">
-              Checking whether a live session exists before offering controls.
-            </p>
-          </div>
-        </Section>
-      ) : sessionActive ? (
-        <Section>
-          <div className="rounded-xl border border-border-strong bg-bg-secondary p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="relative flex h-3 w-3 shrink-0">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-text-primary opacity-75" />
-                <span className="relative inline-flex rounded-full h-3 w-3 bg-text-primary" />
-              </span>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-text-primary">
-                    Focus Session Active
-                  </span>
-                  {serverTask && (
-                    <span className="text-xs text-text-muted">·</span>
-                  )}
-                  {serverTask?.goalId && (
-                    <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-bg-secondary text-text-secondary border border-border-subtle truncate max-w-[180px]">
-                      {goals.find((g) => g.id === serverTask.goalId)?.title ?? "Goal"}
-                    </span>
-                  )}
-                </div>
-                <h3 className="text-base font-semibold text-text-primary tracking-tight mt-0.5 truncate">
-                  {serverTask ? serverTask.title : (serverActiveSession?.taskTitle ?? serverActiveSession?.notes ?? "Intentional Focus Block")}
-                </h3>
-                {(telemetry.activeDomain || telemetry.activeApp) && (
-                  <div className="flex items-center gap-1.5 text-xs text-text-muted mt-1">
-                    <Radio size={11} className="text-text-primary animate-pulse shrink-0" />
-                    <span className="truncate">Observed: {telemetry.activeDomain || telemetry.activeApp}</span>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3 self-end sm:self-center shrink-0">
-              <div className="text-right">
-                <span className={`text-[11px] font-mono block ${
-                  isPaused
-                    ? "text-amber-500"
-                    : displayTargetMinutes != null && elapsedSeconds > displayTargetMinutes * 60
-                    ? "text-amber-400 font-semibold"
-                    : "text-text-muted"
-                }`}>
-                  {(() => {
-                    if (isPaused) {
-                      return displayTargetMinutes != null
-                        ? `Paused · Target ${displayTargetMinutes}m`
-                        : "Paused";
-                    }
-                    if (displayTargetMinutes == null) return "Target not set";
-                    const targetSec = displayTargetMinutes * 60;
-                    if (elapsedSeconds > targetSec) {
-                      return `+${formatElapsed(elapsedSeconds - targetSec)} over target · Target ${displayTargetMinutes}m`;
-                    }
-                    return `Target ${displayTargetMinutes}m`;
-                  })()}
-                </span>
-                <span className={`text-2xl font-semibold font-mono tabular-nums ${
-                  isPaused
-                    ? "text-amber-500"
-                    : displayTargetMinutes != null && elapsedSeconds > displayTargetMinutes * 60
-                    ? "text-amber-400"
-                    : "text-text-primary"
-                }`}>
-                  {formatElapsed(elapsedSeconds)}
-                </span>
-              </div>
-
-              {/* Pause / Resume Button */}
-              {isPaused ? (
-                <button
-                  type="button"
-                  onClick={handleResumeFocus}
-                  disabled={sessionPending}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-600 dark:text-amber-400 hover:bg-amber-500/25 text-xs font-medium transition-colors cursor-pointer"
-                  title="Resume focus session"
-                >
-                  <Play size={13} className="fill-current" />
-                  <span>Resume</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handlePauseFocus}
-                  disabled={sessionPending}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md bg-bg-secondary border border-border-subtle hover:border-border-hover text-text-primary text-xs font-medium transition-colors cursor-pointer"
-                  title="Pause focus session"
-                >
-                  <Pause size={13} />
-                  <span>Pause</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={handleCompleteFocus}
-                disabled={sessionPending}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-text-primary hover:opacity-90 text-bg-default text-xs font-medium transition-colors cursor-pointer"
-              >
-                <Check size={14} />
-                <span>Complete</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleDiscardFocus}
-                className="inline-flex items-center gap-1 px-2.5 py-2 rounded-md border border-border-subtle hover:border-red-500/40 hover:bg-red-500/10 text-xs font-medium text-text-muted hover:text-red-400 transition-colors cursor-pointer"
-                title="Discard session"
-              >
-                <Trash2 size={13} />
-                <span className="sr-only sm:not-sr-only sm:inline text-[11px]">Discard</span>
-              </button>
-            </div>
-          </div>
-        </Section>
-      ) : nextUpTask ? (
-        <Section>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-text-muted mb-2.5">
-            Up next — start here
-          </p>
-          <div className="rounded-xl border border-border-default bg-bg-card px-5 sm:px-6 py-4 sm:py-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-xs">
-            <div className="min-w-0">
-              <p className="text-lg sm:text-xl font-semibold text-text-primary tracking-tight truncate">
-                {nextUpTask.title}
-              </p>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5 text-xs text-text-muted">
-                {nextUpTask.goalId && (
-                  <span className="inline-flex items-center gap-1">
-                    <Target size={11} />
-                    <span className="truncate max-w-[220px]">
-                      {goals.find((g) => g.id === nextUpTask.goalId)?.title ?? nextUpTask.goalTitle ?? "Goal"}
-                    </span>
-                  </span>
-                )}
-                {nextUpTask.plannedDurationMinutes && (
-                  <span className="inline-flex items-center gap-1 font-mono">
-                    <Clock size={11} />
-                    <span>{nextUpTask.plannedDurationMinutes}m planned</span>
-                  </span>
-                )}
-                <PriorityBadge priority={nextUpTask.priority} />
-                {incompleteCount > 1 && (
-                  <span>
-                    {incompleteCount - 1} more after this
-                  </span>
-                )}
-              </div>
-            </div>
             <button
+              ref={editPlanBtnRef}
               type="button"
-              onClick={() => handleStartTaskFocus(nextUpTask)}
-              className="inline-flex items-center gap-1.5 text-sm font-semibold bg-text-primary text-bg-default hover:opacity-90 px-4 py-2.5 rounded-lg transition-opacity cursor-pointer shrink-0 shadow-xs"
+              onClick={() => setShowPlanDrawer(true)}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-[8px] border border-tasks-edge bg-tasks-card text-[13.5px] font-medium text-tasks-text hover:bg-tasks-card-hover/50 shadow-[var(--tasks-card-shadow)] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tasks-accent"
             >
-              <Play size={13} className="fill-current" />
-              <span>Start Focus</span>
+              <Pencil size={14} aria-hidden="true" />
+              <span>Edit plan</span>
             </button>
           </div>
-        </Section>
-      ) : null}
+        )}
+      </header>
 
-      {/* 4. TODAY'S TASKS (Unified list with hairline dividers, zero card-in-card) */}
-      <Section id="tasks-section">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-text-muted mb-2.5">
-          Today&apos;s workload
-          {incompleteCount > 0 && (
-            <span className="normal-case font-normal tracking-normal">
-              {" "}· {incompleteCount} open{plannedMinutesTotal > 0 ? ` · ~${plannedMinutesTotal}m planned · ${estimatedTasks.length} of ${incompleteCount} estimated` : incompleteCount > estimatedTasks.length ? ` · ${estimatedTasks.length} of ${incompleteCount} estimated` : ""}
-            </span>
-          )}
-        </p>
-        <div className="flex items-center justify-between mb-3">
-          <SectionHeader
-            title="Today's Tasks"
-            description="Concrete action items supporting today's goals or independent tasks"
-          />
+      {/* Mobile date + Review goals row (< 640px) */}
+      <div className="sm:hidden mt-1.5 flex items-center justify-between gap-2 text-[13px]">
+        <span className="text-tasks-muted">{mobileDateHeading}</span>
+        {showHeaderPlanActions && (
           <button
             type="button"
-            onClick={() => setIsAddingTask(!isAddingTask)}
-            className="inline-flex items-center gap-1 text-xs font-medium text-text-primary hover:text-text-secondary bg-bg-secondary border border-border-subtle px-2.5 py-1.5 rounded-md transition-colors cursor-pointer"
+            onClick={() => setShowReviewDrawer(true)}
+            className="font-medium text-tasks-accent hover:underline cursor-pointer"
           >
-            <Plus size={13} />
-            <span>Add Task</span>
+            Review goals
+          </button>
+        )}
+      </div>
+
+      {/* Row 2: Plan / Schedule Tab Bar + Schedule Totals */}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-b border-tasks-divider">
+        <nav aria-label="Today views" className="flex items-center gap-6 -mb-px">
+          <button
+            type="button"
+            onClick={() => setActiveTab("plan")}
+            aria-current={activeTab === "plan" ? "page" : undefined}
+            className={`inline-flex items-center gap-2 pb-2.5 text-[14px] leading-[20px] font-medium border-b-2 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tasks-accent ${
+              activeTab === "plan"
+                ? "border-tasks-accent text-tasks-text"
+                : "border-transparent text-tasks-muted hover:text-tasks-text"
+            }`}
+          >
+            <ListTodo size={15} aria-hidden="true" />
+            <span>Plan</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("schedule")}
+            aria-current={activeTab === "schedule" ? "page" : undefined}
+            className={`inline-flex items-center gap-2 pb-2.5 text-[14px] leading-[20px] font-medium border-b-2 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tasks-accent ${
+              activeTab === "schedule"
+                ? "border-tasks-accent text-tasks-text"
+                : "border-transparent text-tasks-muted hover:text-tasks-text"
+            }`}
+          >
+            <Calendar size={15} aria-hidden="true" />
+            <span>Schedule</span>
+          </button>
+        </nav>
+
+        {activeTab === "schedule" && !worklist.isGenuinelyEmpty && (
+          <p className="pb-2.5 text-[13px] text-tasks-muted tabular-nums">
+            {formatMinutesCompact(scheduleSummary.totals.openMinutes)} open ·{" "}
+            {formatMinutesCompact(scheduleSummary.totals.scheduledMinutes)} scheduled ·{" "}
+            {formatMinutesCompact(scheduleSummary.totals.unplacedMinutes)} unplaced
+          </p>
+        )}
+      </div>
+
+      {/* Transient / background sync alerts (never hide loaded worklist) */}
+      {(hasBackgroundSyncError || actionError) && (
+        <div
+          role="alert"
+          className="mt-4 rounded-[8px] border border-tasks-late/35 bg-tasks-late/10 px-3.5 py-2.5 text-[13px] text-tasks-late flex items-center justify-between gap-3"
+        >
+          <span className="inline-flex items-center gap-2">
+            <AlertTriangle size={14} aria-hidden="true" />
+            <span>
+              {actionError ??
+                "Background refresh failed. Showing your latest loaded data."}
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setActionError(null);
+              void planQuery.refetch();
+              void tasksQuery.refetch();
+            }}
+            className="inline-flex items-center gap-1 font-medium underline cursor-pointer shrink-0"
+          >
+            <RefreshCw size={12} aria-hidden="true" />
+            <span>Retry</span>
           </button>
         </div>
+      )}
 
-        {/* Quick Add Task Inline Form */}
-        {isAddingTask && (
-          <form
-            onSubmit={handleCreateTaskForToday}
-            className="p-4 mb-4 rounded-xl border border-border-hover bg-bg-card space-y-3"
-          >
-            <div className="flex flex-col sm:flex-row gap-2.5">
-              <input
-                type="text"
-                placeholder="Add a task..."
-                value={newTaskTitle}
-                onChange={(e) => setNewNewTaskTitle(e.target.value)}
-                className="flex-1 text-sm bg-bg-secondary border border-border-subtle rounded-md px-3 py-2 text-text-primary placeholder:text-text-muted focus-visible:outline-none focus-visible:border-border-hover"
-                autoFocus
-              />
-              <div className="flex flex-wrap sm:flex-nowrap gap-2 items-center">
-                <select
-                  value={newTaskGoalId}
-                  onChange={(e) => setNewTaskGoalId(e.target.value)}
-                  className="text-xs bg-bg-secondary border border-border-subtle rounded-md px-2.5 py-1.5 text-text-primary outline-none focus:border-border-hover cursor-pointer [&>option]:bg-bg-card [&>option]:text-text-primary"
-                  title="Daily goal (optional)"
-                >
-                  <option value="">No Goal</option>
-                  {goals.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      Goal: {g.title}
-                    </option>
-                  ))}
-                  {otherGoalGroups.map((og) => (
-                    <option key={og.goalId} value={og.goalId}>
-                      Goal: {og.goalTitle} (Ongoing)
-                    </option>
-                  ))}
-                </select>
-                <div className="flex items-center gap-1.5 bg-bg-secondary border border-border-subtle rounded-md px-2.5 py-1.5">
-                  <Calendar size={12} className="text-text-muted shrink-0" />
-                  <input
-                    type="date"
-                    value={newTaskDueDate}
-                    onChange={(e) => setNewTaskDueDate(e.target.value)}
-                    className="text-xs bg-transparent text-text-primary border-0 outline-none cursor-pointer"
-                    title="Due date"
-                  />
-                </div>
-                <PlannedFocusPicker
-                  value={newTaskDuration}
-                  onChange={setNewTaskDuration}
-                />
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 pt-1 border-t border-border-subtle">
-              <button
-                type="button"
-                onClick={() => setIsAddingTask(false)}
-                className="text-xs text-text-muted hover:text-text-primary px-3 py-1.5 rounded-md hover:bg-bg-secondary cursor-pointer transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="text-xs font-medium bg-text-primary text-bg-default px-3.5 py-1.5 rounded-md hover:opacity-90 cursor-pointer transition-opacity shadow-xs"
-              >
-                Add Task
-              </button>
-            </div>
-          </form>
-        )}
-
-        {/* Unified Task List with Hairline Dividers */}
-        {tasks.length > 0 ? (
-          <div className="rounded-xl border border-border-subtle bg-bg-card divide-y divide-border-subtle overflow-hidden">
-            {/* Goal-Grouped Tasks */}
-            {goals.map((goal) => {
-              const goalTasks = tasks.filter((t) => t.goalId === goal.id);
-              if (goalTasks.length === 0) return null;
-
-              return (
-                <div key={goal.id}>
-                  {/* Goal Subheader */}
-                  <div className="flex items-center justify-between px-5 py-2.5 bg-bg-secondary/40 border-b border-border-subtle/50">
-                    <div className="flex items-center gap-2">
-                      <Target size={13} className="text-text-muted" />
-                      <span className="text-xs font-semibold text-text-primary">
-                        {goal.title}
-                      </span>
-                    </div>
-                    <span className="text-xs text-text-muted font-mono">
-                      {goalTasks.length} {goalTasks.length === 1 ? "task" : "tasks"}
-                    </span>
-                  </div>
-
-                  {/* Tasks under this goal */}
-                  <div className="divide-y divide-border-subtle/40">
-                    {goalTasks.map((task) => renderTodayTaskRow(task))}
-                  </div>
-                </div>
-              );
-            })}
-
-            {/* Ongoing / Carried-over Goal Tasks (e.g. goals from prior days or backlog) */}
-            {otherGoalGroups.map((group) => (
-              <div key={group.goalId}>
-                {/* Goal Subheader */}
-                <div className="flex items-center justify-between px-5 py-2.5 bg-bg-secondary/40 border-b border-border-subtle/50">
-                  <div className="flex items-center gap-2">
-                    <Target size={13} className="text-text-muted" />
-                    <span className="text-xs font-semibold text-text-primary">
-                      {group.goalTitle}
-                    </span>
-                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-bg-secondary text-text-muted border border-border-subtle">
-                      Ongoing Goal
-                    </span>
-                  </div>
-                  <span className="text-xs text-text-muted font-mono">
-                    {group.tasks.length} {group.tasks.length === 1 ? "task" : "tasks"}
-                  </span>
-                </div>
-
-                {/* Tasks under this goal */}
-                <div className="divide-y divide-border-subtle/40">
-                  {group.tasks.map((task) => renderTodayTaskRow(task))}
-                </div>
-              </div>
-            ))}
-
-            {/* Independent Tasks */}
-            {(() => {
-              const indep = tasks.filter((t) => !t.goalId);
-              if (indep.length === 0) return null;
-
-              return (
-                <div>
-                  {/* Independent Subheader */}
-                  <div className="flex items-center justify-between px-5 py-2.5 bg-bg-secondary/40 border-b border-border-subtle/50">
-                    <div className="flex items-center gap-2">
-                      <ListTodo size={13} className="text-text-muted" />
-                      <span className="text-xs font-medium text-text-secondary">
-                        Independent Tasks
-                      </span>
-                    </div>
-                    <span className="text-xs text-text-muted font-mono">
-                      {indep.length} {indep.length === 1 ? "task" : "tasks"}
-                    </span>
-                  </div>
-
-                  {/* Tasks list */}
-                  <div className="divide-y divide-border-subtle/40">
-                    {indep.map((task) => renderTodayTaskRow(task))}
-                  </div>
-                </div>
-              );
-            })()}
+      {/* Main workspace body */}
+      <div className="mt-6">
+        {isInitialLoading ? (
+          <div className="space-y-4 max-w-3xl" aria-busy="true" aria-label="Loading Today workspace">
+            <div className="h-6 w-48 rounded bg-tasks-card animate-pulse" />
+            <div className="h-14 w-full rounded-[8px] bg-tasks-card animate-pulse" />
+            <div className="h-14 w-full rounded-[8px] bg-tasks-card animate-pulse" />
           </div>
+        ) : isBlockingError ? (
+          <div
+            role="alert"
+            className="max-w-lg rounded-[10px] border border-tasks-edge bg-tasks-card p-5 space-y-3"
+          >
+            <p className="text-[15px] font-semibold text-tasks-text">
+              Unable to load Today&apos;s plan
+            </p>
+            <p className="text-[13.5px] text-tasks-muted">
+              Check your connection or API server and retry.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                void planQuery.refetch();
+                void tasksQuery.refetch();
+              }}
+              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-[8px] bg-tasks-btn text-tasks-btn-text text-[13.5px] font-semibold cursor-pointer"
+            >
+              <RefreshCw size={14} aria-hidden="true" />
+              <span>Retry</span>
+            </button>
+          </div>
+        ) : worklist.isGenuinelyEmpty && activeTab === "plan" ? (
+          <div className="py-12 sm:py-20">
+            <TodayInlineComposer
+              variant="empty"
+              targetDate={worklist.targetDate}
+              dayOptions={worklist.dayOptions}
+              goals={activeGoals}
+              onCreateTask={handleCreateTask}
+              onCreateGoal={() => setShowPlanDrawer(true)}
+            />
+          </div>
+        ) : activeTab === "schedule" ? (
+          <TodayScheduleView
+            worklist={worklist}
+            goals={activeGoals}
+            onToggleDone={handleToggleDone}
+            onOpenTask={(t) => setEditingTask(t)}
+            onUpdateTask={handleUpdateScheduleTask}
+            onCreateTask={handleCreateTask}
+            onOpenDatePicker={(t) => setPickingDateTask(t)}
+          />
         ) : (
-          <EmptyState
-            title="No Tasks for Today"
-            description="Create tasks for today's work. They can support a Daily Goal or remain independent."
-          />
+          /* PLAN VIEW */
+          <div>
+            {/* Mobile slim focus + open estimates bar (< 900px) */}
+            <TodayMobileFocusBar
+              workload={worklist.workload}
+              focus={focus}
+              allTasks={tasksQuery.data ?? []}
+              onFinishSession={() => void handleFinishSession()}
+              onRequestDiscardSession={() => setShowDiscardModal(true)}
+            />
+
+            <div className="mt-4 min-[900px]:mt-0 flex flex-col min-[900px]:flex-row items-start gap-7 min-[900px]:gap-8">
+              {/* Dominant Primary Worklist */}
+              <div className="w-full flex-1 min-w-0 space-y-7">
+                {/* 1. Saved Today Goals (in saved order, including empty goals) */}
+                {worklist.goalGroups.map((group) => (
+                  <PlanGoalSection
+                    key={group.goal.id}
+                    title={group.goal.title}
+                    colorRole={group.colorRole}
+                    openEstimatedMinutes={group.openEstimatedMinutes}
+                    outcome={group.goal.outcome ?? null}
+                    onAddTaskHere={() => {
+                      setAddingGoalId(group.goal.id);
+                      setIsAddingTask(true);
+                    }}
+                    onEditPlan={() => setShowPlanDrawer(true)}
+                    onReviewGoals={() => setShowReviewDrawer(true)}
+                  >
+                    {group.tasks.length === 0 ? (
+                      <p className="py-3 text-[13.5px] text-tasks-muted border-b border-tasks-divider">
+                        No open tasks under this goal yet.
+                      </p>
+                    ) : (
+                      group.tasks.map((task) => (
+                        <TodayTaskRow
+                          key={task.id}
+                          task={task}
+                          targetDate={worklist.targetDate}
+                          dayOptions={worklist.dayOptions}
+                          focusStatus={focus.status}
+                          isFocusingThisTask={focus.session?.taskId === task.id}
+                          isSuggested={
+                            focus.status === "idle" &&
+                            worklist.suggestedNext?.task.id === task.id
+                          }
+                          goalColorRole={group.colorRole}
+                          onToggleDone={handleToggleDone}
+                          onOpenTask={(t) => setEditingTask(t)}
+                          onStartFocus={(t) => void handleStartTaskFocus(t)}
+                          onScheduleTime={() => setActiveTab("schedule")}
+                          onReschedule={(t, dateKey) => void handleReschedule(t, dateKey)}
+                          onOpenDatePicker={(t) => setPickingDateTask(t)}
+                          onDeleteTask={(t) => void handleDeleteTask(t)}
+                        />
+                      ))
+                    )}
+                  </PlanGoalSection>
+                ))}
+
+                {/* 2. Continuing Goals from earlier plans */}
+                {worklist.continuingGoalGroups.map((group) => (
+                  <PlanGoalSection
+                    key={group.goalId}
+                    title={group.goalTitle}
+                    subtitle="Continuing goal"
+                    colorRole={group.colorRole}
+                    openEstimatedMinutes={group.openEstimatedMinutes}
+                    onAddTaskHere={() => {
+                      setAddingGoalId(group.goalId);
+                      setIsAddingTask(true);
+                    }}
+                    onEditPlan={() => setShowPlanDrawer(true)}
+                  >
+                    {group.tasks.map((task) => (
+                      <TodayTaskRow
+                        key={task.id}
+                        task={task}
+                        targetDate={worklist.targetDate}
+                        dayOptions={worklist.dayOptions}
+                        focusStatus={focus.status}
+                        isFocusingThisTask={focus.session?.taskId === task.id}
+                        isSuggested={
+                          focus.status === "idle" &&
+                          worklist.suggestedNext?.task.id === task.id
+                        }
+                        goalColorRole={group.colorRole}
+                        onToggleDone={handleToggleDone}
+                        onOpenTask={(t) => setEditingTask(t)}
+                        onStartFocus={(t) => void handleStartTaskFocus(t)}
+                        onSetDuration={(t, plannedDurationMinutes) =>
+                          void updateTaskMutation.mutateAsync({
+                            id: t.id,
+                            input: { plannedDurationMinutes },
+                          })
+                        }
+                        onScheduleTime={() => setActiveTab("schedule")}
+                        onReschedule={(t, dateKey) => void handleReschedule(t, dateKey)}
+                        onOpenDatePicker={(t) => setPickingDateTask(t)}
+                        onDeleteTask={(t) => void handleDeleteTask(t)}
+                      />
+                    ))}
+                  </PlanGoalSection>
+                ))}
+
+                {/* 3. Independent "Other tasks" (omitted if count is 0 unless adding inline) */}
+                {(worklist.otherTasks.length > 0 || worklist.goalGroups.length > 0) && (
+                  <PlanGoalSection
+                    title="Other tasks"
+                    colorRole="teal"
+                    openEstimatedMinutes={worklist.otherEstimatedMinutes}
+                    onAddTaskHere={() => {
+                      setAddingGoalId("");
+                      setIsAddingTask(true);
+                    }}
+                    onEditPlan={() => setShowPlanDrawer(true)}
+                    hideEmptyDivider={worklist.otherTasks.length === 0}
+                  >
+                    {worklist.otherTasks.map((task) => (
+                      <TodayTaskRow
+                        key={task.id}
+                        task={task}
+                        targetDate={worklist.targetDate}
+                        dayOptions={worklist.dayOptions}
+                        focusStatus={focus.status}
+                        isFocusingThisTask={focus.session?.taskId === task.id}
+                        isSuggested={
+                          focus.status === "idle" &&
+                          worklist.suggestedNext?.task.id === task.id
+                        }
+                        onToggleDone={handleToggleDone}
+                        onOpenTask={(t) => setEditingTask(t)}
+                        onStartFocus={(t) => void handleStartTaskFocus(t)}
+                        onSetDuration={(t, plannedDurationMinutes) =>
+                          void updateTaskMutation.mutateAsync({
+                            id: t.id,
+                            input: { plannedDurationMinutes },
+                          })
+                        }
+                        onScheduleTime={() => setActiveTab("schedule")}
+                        onReschedule={(t, dateKey) => void handleReschedule(t, dateKey)}
+                        onOpenDatePicker={(t) => setPickingDateTask(t)}
+                        onDeleteTask={(t) => void handleDeleteTask(t)}
+                      />
+                    ))}
+                  </PlanGoalSection>
+                )}
+
+                {/* 4. Context-only tasks (due today or active from another date — visibly separated) */}
+                {worklist.contextOnlyItems.length > 0 && (
+                  <PlanGoalSection
+                    title="Due today or in focus"
+                    colorRole="other"
+                    openEstimatedMinutes={0}
+                  >
+                    {worklist.contextOnlyItems.map(({ task, reason }) => (
+                      <TodayTaskRow
+                        key={task.id}
+                        task={task}
+                        targetDate={worklist.targetDate}
+                        dayOptions={worklist.dayOptions}
+                        focusStatus={focus.status}
+                        isFocusingThisTask={focus.session?.taskId === task.id}
+                        contextReason={reason}
+                        onToggleDone={handleToggleDone}
+                        onOpenTask={(t) => setEditingTask(t)}
+                        onStartFocus={(t) => void handleStartTaskFocus(t)}
+                        onSetDuration={(t, plannedDurationMinutes) =>
+                          void updateTaskMutation.mutateAsync({
+                            id: t.id,
+                            input: { plannedDurationMinutes },
+                          })
+                        }
+                        onScheduleTime={() => setActiveTab("schedule")}
+                        onReschedule={(t, dateKey) => void handleReschedule(t, dateKey)}
+                        onOpenDatePicker={(t) => setPickingDateTask(t)}
+                        onDeleteTask={(t) => void handleDeleteTask(t)}
+                      />
+                    ))}
+                  </PlanGoalSection>
+                )}
+
+                {/* Inline + Add a task */}
+                <div>
+                  {isAddingTask ? (
+                    <TodayInlineComposer
+                      variant="inline"
+                      targetDate={worklist.targetDate}
+                      dayOptions={worklist.dayOptions}
+                      goals={activeGoals}
+                      defaultGoalId={addingGoalId}
+                      autoFocus
+                      onCreateTask={async (input) => {
+                        await handleCreateTask(input);
+                        setIsAddingTask(false);
+                        setAddingGoalId("");
+                      }}
+                      onCancel={() => {
+                        setIsAddingTask(false);
+                        setAddingGoalId("");
+                      }}
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingGoalId("");
+                        setIsAddingTask(true);
+                      }}
+                      className="inline-flex items-center gap-2 h-10 px-1 text-[14px] font-medium text-tasks-accent hover:underline cursor-pointer rounded-[8px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tasks-accent"
+                    >
+                      <Plus size={15} aria-hidden="true" />
+                      <span>Add a task</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Collapsed Completed disclosure */}
+                {worklist.completedTasks.length > 0 && (
+                  <section className="pt-2 border-t border-tasks-divider">
+                    <button
+                      type="button"
+                      onClick={() => setShowCompleted((v) => !v)}
+                      aria-expanded={showCompleted}
+                      className="w-full flex items-center justify-between py-2.5 text-[14px] font-medium text-tasks-muted hover:text-tasks-text transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tasks-accent rounded"
+                    >
+                      <span className="inline-flex items-center gap-2.5">
+                        {showCompleted ? (
+                          <ChevronDown size={15} aria-hidden="true" />
+                        ) : (
+                          <ChevronRight size={15} aria-hidden="true" />
+                        )}
+                        <span>Completed</span>
+                        <span className="tabular-nums text-tasks-muted">
+                          {worklist.completedTasks.length}
+                        </span>
+                      </span>
+                      {worklist.completedTasks.length > 0 && (
+                        <span className="min-[900px]:hidden">
+                          <ChevronRight size={15} aria-hidden="true" />
+                        </span>
+                      )}
+                    </button>
+
+                    {showCompleted && (
+                      <div className="pt-1">
+                        {worklist.completedTasks.map((task) => (
+                          <TodayTaskRow
+                            key={task.id}
+                            task={task}
+                            targetDate={worklist.targetDate}
+                            dayOptions={worklist.dayOptions}
+                            focusStatus={focus.status}
+                            isFocusingThisTask={false}
+                            goalColorRole={
+                              task.goalId
+                                ? worklist.goalColorMap[task.goalId] ?? "other"
+                                : undefined
+                            }
+                            showGoalMeta
+                            onToggleDone={handleToggleDone}
+                            onOpenTask={(t) => setEditingTask(t)}
+                            onStartFocus={(t) => void handleStartTaskFocus(t)}
+                            onReschedule={(t, dateKey) => void handleReschedule(t, dateKey)}
+                            onOpenDatePicker={(t) => setPickingDateTask(t)}
+                            onDeleteTask={(t) => void handleDeleteTask(t)}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                )}
+              </div>
+
+              {/* Right Context Rail (310-336px desktop; stacked below list on < 900px) */}
+              <TodayContextRail
+                targetDate={worklist.targetDate}
+                workload={worklist.workload}
+                suggestedNext={worklist.suggestedNext}
+                overdueCarryover={worklist.overdueCarryover}
+                focus={focus}
+                allTasks={tasksQuery.data ?? []}
+                isLoadingSessions={sessionsQuery.isLoading}
+                onOpenTask={(t) => setEditingTask(t)}
+                onFinishSession={() => void handleFinishSession()}
+                onRequestDiscardSession={() => setShowDiscardModal(true)}
+                onRescheduleTask={(t, dateKey) => void handleReschedule(t, dateKey)}
+                onOpenDatePicker={(t) => setPickingDateTask(t)}
+                onRollOverAllOverdue={handleRollOverAllOverdue}
+              />
+            </div>
+          </div>
         )}
-      </Section>
+      </div>
 
-      {/* 5. TODAY'S REALITY (Compact evidence summary ribbon) */}
-      <Section>
-        <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-text-muted mb-2.5">
-          Today&apos;s reality
-        </p>
-        <div className="flex items-center justify-between mb-3">
-          <SectionHeader
-            title="What actually happened"
-            description="Intention vs Observation evidence summary"
-          />
-          <Link
-            href="/timeline"
-            className="inline-flex items-center gap-1 text-xs text-text-muted hover:text-text-primary transition-colors"
-          >
-            <span>Inspect Timeline</span>
-            <ArrowRight size={12} />
-          </Link>
-        </div>
-
-        <div className="rounded-xl border border-border-subtle bg-bg-card grid grid-cols-2 md:grid-cols-4 divide-y md:divide-y-0 md:divide-x divide-border-subtle overflow-hidden">
-          <div className="p-4 sm:p-5">
-            <span className="text-xs text-text-muted block mb-1">
-              Focus Sessions
-            </span>
-            <div className="text-xl sm:text-2xl font-semibold font-mono tabular-nums text-text-primary">
-              {sessionsCount}
-            </div>
-            <p className="text-[11px] text-text-muted mt-0.5">
-              Intentional sessions
-            </p>
-          </div>
-
-          <div className="p-4 sm:p-5">
-            <span className="text-xs text-text-muted block mb-1">
-              Observed Activity
-            </span>
-            <div className="text-xl sm:text-2xl font-semibold font-mono tabular-nums text-text-primary">
-              {totalActiveMinutes}m
-            </div>
-            <p className="text-[11px] text-text-muted mt-0.5">
-              Desktop + Browser
-            </p>
-          </div>
-
-          <div className="p-4 sm:p-5">
-            <span className="text-xs text-text-muted block mb-1">
-              Tasks Completed
-            </span>
-            <div className="text-xl sm:text-2xl font-semibold font-mono tabular-nums text-text-primary">
-              {tasksCompletedCount}
-              <span className="text-xs font-normal text-text-muted ml-1.5">
-                / {tasks.length}
-              </span>
-            </div>
-            <p className="text-[11px] text-text-muted mt-0.5">
-              Completed today
-            </p>
-          </div>
-
-          <div className="p-4 sm:p-5">
-            <span className="text-xs text-text-muted block mb-1">
-              Realtime Signal
-            </span>
-            <div className="flex items-center gap-2 mt-1">
-              <span className={`w-2 h-2 rounded-full ${telemetry.connected ? "bg-text-primary animate-pulse" : "bg-text-muted"}`} />
-              <span className="text-sm font-semibold text-text-primary">
-                {telemetry.connected ? "Telemetry Active" : "Waiting for Signal"}
-              </span>
-            </div>
-            <p className="text-[11px] text-text-muted mt-0.5">
-              Automatic capture
-            </p>
-          </div>
-        </div>
-      </Section>
-
-      {/* 6. Task Detail Drawer for Editing on Today surface */}
+      {/* Drawers & Modals */}
       <TaskDetailDrawer
-        task={editingTask}
+        task={selectedTaskResolved}
         onClose={() => setEditingTask(null)}
+      />
+
+      <PlanTodayDrawer
+        isOpen={showPlanDrawer}
+        onClose={() => setShowPlanDrawer(false)}
+        date={todayCtx.targetDate}
+        goals={activeGoals}
+        tasks={tasksQuery.data ?? []}
+        returnFocusToRef={editPlanBtnRef}
+        onRefetchPlan={() => planQuery.refetch()}
+        onSavePlan={async (updatedGoals) => {
+          await savePlanMutation.mutateAsync({
+            date: todayCtx.targetDate,
+            goals: updatedGoals,
+          });
+        }}
+      />
+
+      <DailyShutdownDrawer
+        isOpen={showReviewDrawer}
+        onClose={() => setShowReviewDrawer(false)}
+        date={todayCtx.targetDate}
+        goals={activeGoals}
+        tasks={worklist.openOrderedTasks.concat(worklist.completedTasks)}
+        finishedFocusMinutes={worklist.workload.finishedFocusMinutes}
+        returnFocusToRef={reviewGoalsBtnRef}
+        onAssessOutcome={async (goalId, outcome) => {
+          await updateOutcomeMutation.mutateAsync({ goalId, outcome });
+        }}
       />
 
       <ConfirmDiscardModal
         isOpen={showDiscardModal}
-        onConfirm={handleConfirmDiscard}
+        isPending={focus.isPending}
+        onConfirm={() => void handleConfirmDiscard()}
         onCancel={() => setShowDiscardModal(false)}
       />
 
@@ -1052,6 +820,164 @@ export function TodayView() {
         onClose={() => setReflectionSession(null)}
         session={reflectionSession}
       />
-    </PageContainer>
+
+      {pickingDateTask && (
+        <ScheduleDayPicker
+          isOpen
+          taskTitle={pickingDateTask.title}
+          targetDate={todayCtx.targetDate}
+          onPick={(dateKey) => {
+            const target = pickingDateTask;
+            setPickingDateTask(null);
+            void handleReschedule(target, dateKey);
+          }}
+          onCancel={() => setPickingDateTask(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+function PlanGoalSection({
+  title,
+  subtitle,
+  colorRole,
+  openEstimatedMinutes,
+  outcome,
+  onAddTaskHere,
+  onEditPlan,
+  onReviewGoals,
+  hideEmptyDivider = false,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  colorRole: GoalColorRole;
+  openEstimatedMinutes: number;
+  outcome?: GoalOutcome | null;
+  onAddTaskHere?: () => void;
+  onEditPlan?: () => void;
+  onReviewGoals?: () => void;
+  hideEmptyDivider?: boolean;
+  children: React.ReactNode;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const palette = GOAL_PALETTE_CLASSES[colorRole];
+
+  const outcomeLabel =
+    outcome === "ACHIEVED"
+      ? "Achieved"
+      : outcome === "PARTIALLY_ACHIEVED"
+      ? "Partial"
+      : outcome === "NOT_ACHIEVED"
+      ? "Missed"
+      : null;
+
+  return (
+    <section className="space-y-0.5">
+      <div
+        className={`flex items-center justify-between gap-3 pb-2.5 ${
+          hideEmptyDivider ? "" : "border-b border-tasks-divider"
+        }`}
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span
+            className={`h-2 w-2 rounded-full shrink-0 ${palette.dot}`}
+            aria-hidden="true"
+          />
+          <h2 className="text-[16px] leading-[22px] font-semibold text-tasks-text truncate">
+            {title}
+          </h2>
+          {subtitle && (
+            <span className="text-[12px] text-tasks-muted shrink-0">
+              {subtitle}
+            </span>
+          )}
+          {outcomeLabel && (
+            <span className="text-[11.5px] font-medium px-2 py-0.5 rounded-[6px] bg-tasks-selected text-tasks-accent shrink-0">
+              {outcomeLabel}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2.5 shrink-0">
+          {openEstimatedMinutes > 0 && (
+            <span className="text-[13px] font-medium tabular-nums text-tasks-muted">
+              {formatMinutesCompact(openEstimatedMinutes)}
+            </span>
+          )}
+
+          {(onAddTaskHere || onEditPlan || onReviewGoals) && (
+            <>
+              <button
+                ref={menuBtnRef}
+                type="button"
+                onClick={() => setMenuOpen((v) => !v)}
+                aria-label={`Options for ${title}`}
+                aria-expanded={menuOpen}
+                aria-haspopup="menu"
+                className="h-8 w-8 inline-flex items-center justify-center rounded-[8px] text-tasks-muted hover:text-tasks-text hover:bg-tasks-card-hover/50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tasks-accent"
+              >
+                <MoreHorizontal size={15} aria-hidden="true" />
+              </button>
+
+              <FloatingMenu
+                open={menuOpen}
+                anchorRef={menuBtnRef}
+                onClose={() => setMenuOpen(false)}
+                align="right"
+              >
+                <div role="menu" aria-label={`Options for ${title}`} className="min-w-[175px] py-1 text-[13px] text-tasks-text">
+                  {onAddTaskHere && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onAddTaskHere();
+                      }}
+                      className="w-full px-3 py-2 text-left hover:bg-tasks-card-hover flex items-center gap-2 cursor-pointer text-tasks-accent"
+                    >
+                      <Plus size={14} aria-hidden="true" />
+                      <span>Add task</span>
+                    </button>
+                  )}
+                  {onEditPlan && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onEditPlan();
+                      }}
+                      className="w-full px-3 py-2 text-left hover:bg-tasks-card-hover flex items-center gap-2 cursor-pointer"
+                    >
+                      <Pencil size={14} aria-hidden="true" />
+                      <span>Edit plan</span>
+                    </button>
+                  )}
+                  {onReviewGoals && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onReviewGoals();
+                      }}
+                      className="w-full px-3 py-2 text-left hover:bg-tasks-card-hover flex items-center gap-2 cursor-pointer"
+                    >
+                      <span>Review outcome</span>
+                    </button>
+                  )}
+                </div>
+              </FloatingMenu>
+            </>
+          )}
+        </div>
+      </div>
+
+      <div>{children}</div>
+    </section>
   );
 }

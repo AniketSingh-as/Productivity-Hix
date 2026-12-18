@@ -19,7 +19,7 @@ export function SectionHeader({
     <div className={`flex items-baseline justify-between gap-4 ${className}`}>
       <div className="space-y-0.5 min-w-0">
         <div className="flex items-center gap-2">
-          <h2 className="text-base font-semibold tracking-tight text-text-primary">
+          <h2 className="text-[15px] sm:text-base font-semibold tracking-tight text-text-primary">
             {title}
           </h2>
           {badge}

@@ -9,14 +9,11 @@
     "alarms",
     "idle",
     "notifications",
-    "nativeMessaging",
-    "system.display"
+    "nativeMessaging"
   ],
   "host_permissions": [
     "http://localhost:5000/*",
     "http://localhost:5173/*",
-    "http://localhost:4000/*",
-    "http://localhost:3000/*",
     "http://127.0.0.1:5600/*",
     "http://localhost:5600/*"
   ],
@@ -53,10 +50,7 @@
         "icon-48.png",
         "icon-16.png",
         "popup.html",
-        "focus-guard.html",
-        "*.js",
-        "*.png",
-        "*.css"
+        "focus-guard.html"
       ],
       "matches": ["<all_urls>"]
     }
