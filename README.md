@@ -1,62 +1,90 @@
-<!-- ProductiveHix · Repository overview · Product direction: December 2026
-Implementation baseline: accessible main snapshot ba81cb8 (2026-12-19).
+
 <div align="center">
-  <img src="./apps/web/public/icon.png" alt="ProductiveHix logo" width="86" height="86" />
-<h1>ProductiveHix</h1>
-<h3>Plan your day. Understand what happened. Make tomorrow easier.</h3>
-<p>
-    A personal execution and improvement workspace for people who want to work with intention,<br />
-    understand their habits, and make progress without managing another complicated system.
+
+  <img src="./apps/web/public/icon.png" width="90" height="90" alt="ProductiveHix Logo" />
+
+  <h1>ProductiveHix</h1>
+
+  <h3>Plan your day. Understand what happened. Make tomorrow easier.</h3>
+
+  <p>
+    A personal execution and improvement workspace that brings together intentional planning,
+    task management, activity intelligence, learning, and personalized AI.
   </p>
-<p>
-    <img alt="Development status: Active development" src="https://img.shields.io/badge/status-active%20development-8B5CF6?style=flat-square" />
-    <img alt="Architecture: Web first" src="https://img.shields.io/badge/architecture-web%20first-64748B?style=flat-square" />
-    <img alt="License: Proprietary" src="https://img.shields.io/badge/license-proprietary-64748B?style=flat-square" />
+
+  <p>
+    <img src="https://img.shields.io/badge/Status-Active_Development-8B5CF6?style=for-the-badge" alt="Development Status" />
+    <img src="https://img.shields.io/badge/Architecture-Web_First-475569?style=for-the-badge" alt="Architecture" />
+    <img src="https://img.shields.io/badge/License-Proprietary-64748B?style=for-the-badge" alt="License" />
   </p>
-<p>
-    <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&amp;logo=typescript&amp;logoColor=white" />
-    <img alt="Next.js" src="https://img.shields.io/badge/Next.js-111827?style=flat-square&amp;logo=nextdotjs&amp;logoColor=white" />
-    <img alt="React" src="https://img.shields.io/badge/React-087EA4?style=flat-square&amp;logo=react&amp;logoColor=white" />
-    <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-4169E1?style=flat-square&amp;logo=postgresql&amp;logoColor=white" />
-    <img alt="Prisma" src="https://img.shields.io/badge/Prisma-34445A?style=flat-square&amp;logo=prisma&amp;logoColor=white" />
-    <img alt="Express" src="https://img.shields.io/badge/Express-404040?style=flat-square&amp;logo=express&amp;logoColor=white" />
-    <img alt="Turborepo" src="https://img.shields.io/badge/Turborepo-EF4444?style=flat-square&amp;logo=turborepo&amp;logoColor=white" />
+
+  <p>
+    <img src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white" />
+    <img src="https://img.shields.io/badge/Next.js-000000?style=flat-square&logo=nextdotjs&logoColor=white" />
+    <img src="https://img.shields.io/badge/React-087EA4?style=flat-square&logo=react&logoColor=white" />
+    <img src="https://img.shields.io/badge/Node.js-339933?style=flat-square&logo=nodedotjs&logoColor=white" />
+    <img src="https://img.shields.io/badge/PostgreSQL-4169E1?style=flat-square&logo=postgresql&logoColor=white" />
+    <img src="https://img.shields.io/badge/Prisma-2D3748?style=flat-square&logo=prisma&logoColor=white" />
+    <img src="https://img.shields.io/badge/Turborepo-EF4444?style=flat-square&logo=turborepo&logoColor=white" />
+    <img src="https://img.shields.io/badge/pnpm-F69220?style=flat-square&logo=pnpm&logoColor=white" />
   </p>
-<p>
-    <a href="#the-product">Product</a> &nbsp;·&nbsp;
-    <a href="#the-intelligence-layer">Intelligence</a> &nbsp;·&nbsp;
-    <a href="#system-architecture">Architecture</a> &nbsp;·&nbsp;
-    <a href="#local-development">Development</a> &nbsp;·&nbsp;
+
+  <p>
+    <a href="#overview">Overview</a> ·
+    <a href="#the-product">Product</a> ·
+    <a href="#intelligence-architecture">Intelligence</a> ·
+    <a href="#system-architecture">Architecture</a> ·
+    <a href="#getting-started">Getting Started</a> ·
     <a href="#roadmap">Roadmap</a>
   </p>
+
 </div>
+
 ---
-The product
-Most task managers help you organize what you intend to do. Most time trackers explain where recorded computer time went. Neither, on its own, closes the gap between intention and execution.
-ProductiveHix brings planning, task management, optional activity observation, reflection and AI assistance into one personal workspace. It is designed for independent developers, students, self-directed learners and knowledge workers who want to improve how they work, not simply measure more of it.
-The long-term goal is to help people answer four questions:
+
+## Overview
+
+**ProductiveHix is a personal execution and continuous improvement system designed for self-directed learners, developers, professionals, and knowledge workers.**
+
+Traditional productivity tools help people organize their tasks.
+
+Time trackers help people understand where their time went.
+
+AI assistants help people think, plan, and solve problems.
+
+ProductiveHix aims to connect these capabilities into a single, contextual workspace that helps users understand the relationship between their intentions, actions, outcomes, and recurring behaviour.
+
+Rather than measuring productivity through arbitrary scores, streaks, or permanent personality labels, ProductiveHix focuses on helping people make better decisions about how they work.
+
+> **Simple at the surface. Sophisticated underneath. Personalized through evidence, not assumptions.**
+
+## The Product
+
 <table>
   <tr>
     <td width="50%">
-      <h3>01 · What should I do?</h3>
-      Capture tasks, set priorities and create a realistic daily plan.
+      <h3>01 — Plan with intention</h3>
+      Create realistic plans, organize priorities, schedule tasks, and decide what deserves your attention.
     </td>
     <td width="50%">
-      <h3>02 · What actually happened?</h3>
-      Reconstruct the day from recorded activity, task outcomes and optional self-report.
+      <h3>02 — Understand execution</h3>
+      Compare what you intended to accomplish with what actually happened throughout your day.
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <h3>03 · What keeps happening?</h3>
-      Understand recurring friction, estimation errors and context changes using your own evidence.
+      <h3>03 — Discover your patterns</h3>
+      Explore recurring challenges, starting difficulties, interruptions, and estimation errors using your own evidence.
     </td>
     <td width="50%">
-      <h3>04 · What should I change?</h3>
-      Explore a small, practical adjustment and evaluate whether it helped.
+      <h3>04 — Improve continuously</h3>
+      Work with AI to explore small adjustments, evaluate their usefulness, and retain what works for you.
     </td>
   </tr>
 </table>
+
+### The Continuous Improvement Loop
+
 ```mermaid
 flowchart LR
     P("Plan") --> E("Execute")
@@ -65,525 +93,1065 @@ flowchart LR
     U --> A("Adapt")
     A --> P
 
-    classDef plan fill:#EDE9FE,stroke:#8B5CF6,color:#32215F,stroke-width:1.5px
-    classDef activity fill:#DBEAFE,stroke:#60A5FA,color:#173C76,stroke-width:1.5px
-    classDef insight fill:#E0F2FE,stroke:#0EA5E9,color:#164C63,stroke-width:1.5px
-    classDef adapt fill:#D1FAE5,stroke:#34D399,color:#145B43,stroke-width:1.5px
+    classDef plan fill:#EDE9FE,stroke:#8B5CF6,color:#32215F,stroke-width:2px
+    classDef activity fill:#DBEAFE,stroke:#60A5FA,color:#173C76,stroke-width:2px
+    classDef insight fill:#E0F2FE,stroke:#0EA5E9,color:#164C63,stroke-width:2px
+    classDef adapt fill:#D1FAE5,stroke:#34D399,color:#145B43,stroke-width:2px
+
     class P plan
     class E,O activity
     class U insight
     class A adapt
 ```
-> **Simple at the surface. Sophisticated underneath.** The user should not need to maintain an analytics system in order to benefit from one.
-A workspace that grows with you
-Experience	What it is designed to do	Development status
-Today	Daily goals, task worklist, scheduling, capacity and day-end reflection.	🟢 Implemented foundation
-Tasks	List, Kanban and history; task creation, filtering, statuses, priorities and estimates.	🟢 Implemented foundation
-AI	Conversational workspace with streaming generation and conversation storage.	🟢 Implemented foundation
-Timeline	Date-based activity, breakdowns, categorization rules and evidence inspection.	🟢 Implemented foundation
-Focus / Sessions	Deliberate work blocks, task association and session history.	🟢 Implemented foundation
-Insights & Patterns	Evidence-backed descriptions of repeated behaviour and meaningful changes.	🟡 Existing engine and views; consolidation and validation planned
-Learning	Optional topic tracking, recall questions and reflection on what was learned.	🟡 Backend foundation; UI incomplete
-Desktop & Extension	Optional observation, device pairing, browser activity, reminders and focus guard.	🟡 Development integrations; distribution and reliability validation pending
-Personal intelligence	AI-assisted plans, transparent memory, contextual hypotheses and small experiments.	⚪ Planned
+
+ProductiveHix is designed to make this feedback loop increasingly useful as the user builds a meaningful history.
+
+---
+
+## Product Workspace
+
+| Workspace | Purpose | Status |
+| :--- | :--- | :--- |
+| **Today** | Daily planning, calendar scheduling, priorities, workload and deliberate execution. | 🟢 Foundation implemented |
+| **Tasks** | Task creation, list and Kanban views, priorities, estimates and task history. | 🟢 Foundation implemented |
+| **AI** | Conversational assistance, streaming responses and persistent conversations. | 🟢 Foundation implemented |
+| **Timeline** | Recorded activity, contextual classification, breakdowns and evidence inspection. | 🟢 Foundation implemented |
+| **Focus** | Deliberate work sessions, task association and session history. | 🟢 Sessions foundation implemented |
+| **Insights & Patterns** | Evidence-backed analysis of recurring behaviours and meaningful changes. | 🟡 Existing engine; redesign planned |
+| **Learning** | Topic tracking, reflection, retrieval practice and learning assistance. | 🟡 Backend foundation |
+| **Browser Extension** | Browser observation, optional check-ins and focus assistance. | 🟡 Development integration |
+| **Desktop Bridge** | ActivityWatch integration, device pairing and telemetry synchronization. | 🟡 Development integration |
+| **Personal Intelligence** | AI planning, transparent memory, personal hypotheses and experiments. | ⚪ Planned |
+
 > [!NOTE]
-> Statuses describe the accessible source baseline, not a claim of production readiness. The current AI runtime is conversational; its system prompt explicitly distinguishes the conversation from unavailable product records. The deeper intelligence features below describe the intended architecture, not already-shipped functionality. The December 2026 redesign is ongoing.
-From a first plan to a personal feedback loop
+> ProductiveHix is under active development. The deeper intelligence and personalization capabilities described in this README represent the target architecture. They should not be interpreted as fully implemented or production-validated functionality.
+
+### Progressive Product Experience
+
+ProductiveHix should be useful on the first day without requiring users to understand every internal subsystem.
+
 ```mermaid
 flowchart TB
-    subgraph Front["Start here · Web workspace"]
+    subgraph Core["Core Workspace"]
         direction LR
-        T["Today"] --- K["Tasks"] --- C["AI conversation"]
+        T["Today"]
+        K["Tasks"]
+        C["AI"]
+        T --- K --- C
     end
-    Front --> M["Optional observation and reflection"]
-    M --> V["Timeline · What happened"]
-    V --> I["Insights · What recurs"]
-    I --> H["Personal hypothesis"]
-    H --> X["Optional small experiment"]
-    X --> T
-    I --> L["Optional learning and recall"]
 
-    classDef front fill:#EDE9FE,stroke:#8B5CF6,color:#352362
+    T --> O["Optional Activity Observation"]
+    O --> V["Timeline"]
+    V --> I["Insights"]
+    I --> H["Personal Hypotheses"]
+    H --> X["Optional Experiments"]
+    X --> T
+    I --> L["Optional Learning"]
+
+    classDef core fill:#EDE9FE,stroke:#8B5CF6,color:#352362
     classDef observation fill:#DBEAFE,stroke:#60A5FA,color:#193C71
     classDef depth fill:#D1FAE5,stroke:#34D399,color:#145B43
-    class T,K,C front
-    class M,V observation
+
+    class T,K,C core
+    class O,V observation
     class I,H,X,L depth
 ```
-The first visit should be useful with only a browser. Desktop observation, browser tracking, timers and periodic check-ins are optional extensions of the experience. Deeper analysis should appear when it has sufficient evidence or when the user asks to explore it.
-The intended navigation consolidates Patterns and weekly Review into Insights, moves Devices into Settings, and keeps Focus and Learning optional. Existing routes are retained while the redesign evolves.
+
+The core workspace prioritizes Today, Tasks, and AI assistance.
+
+Observation, advanced insights, focus sessions, check-ins, and learning are available as additional capabilities rather than compulsory workflows.
+
 ---
-The intelligence layer
-ProductiveHix is not intended to be a generic chatbot next to a task list. The target architecture combines measurable product evidence, user-controlled context and research-informed interventions, with the LLM responsible for explanation, reasoning and proposals rather than inventing facts.
-1. A truth model, not a productivity score
-Layer	Meaning	Example
-Intention	What the user planned or committed to.	Study arrays at 9 AM for 50 minutes.
-Observation	What a connected source actually recorded.	An editor and documentation were observed during part of that interval.
-Reflection	What the user reports or corrects.	The first portion was offline study.
-Outcome	What is known about task or goal completion.	The practice questions were completed.
-Retention	What the learner can recall or demonstrate later.	Explain the two-pointer approach without notes.
-Pattern	A repeatable relationship supported by comparable evidence.	Recorded starts are often later than the original plan.
-Recommendation	A proposed adjustment, not an established fact.	Define an easier first step for tomorrow.
-An open application is not proof of attention. A completed task is not necessarily a completed goal. Missing telemetry is not proof of inactivity, distraction, sleep or failure. An interval can remain unknown.
-The target Plan vs Happened calendar preserves prior intention separately from revised schedules and observed activity. The source already includes task schedule history and timeline snapshots; a complete committed-plan version contract remains a foundation milestone. Corrections must not silently erase the evidence needed to understand the original plan.
-2. Four responsibilities, one intelligence loop
+
+## Core Product Capabilities
+
+### Today — Intentional Daily Planning
+
+A workspace for deciding what matters today and turning those intentions into an actionable schedule.
+
+- Daily goals and priorities.
+- Scheduled and unscheduled tasks.
+- Calendar-based planning.
+- Optional task duration estimates.
+- Workload and capacity awareness.
+- Progress and task completion.
+- Deliberate postponement and carryover.
+- Daily reflection and shutdown workflows.
+
+### Tasks — Flexible Task Management
+
+A unified task system designed to support different working styles without duplicating task records.
+
+- Compact task rows.
+- Quick task capture.
+- List and Kanban views.
+- Task priorities and statuses.
+- Task scheduling and estimates.
+- Search, filtering, and historical activity.
+- Contextual task actions.
+- Optional association with focus sessions.
+
+Future calendar views and planning actions will operate on the same underlying task model.
+
+### Timeline — Planned vs Happened
+
+A contextual reconstruction of the user's recorded day.
+
+The Timeline is designed to separate what the user planned from what the system actually observed.
+
+| Planned | Happened |
+| :--- | :--- |
+| Intended task | Recorded activity |
+| Planned start | Observed or confirmed start |
+| Estimated duration | Known actual duration |
+| Declared priority | Recorded or user-confirmed outcome |
+| Original commitment | Subsequent revisions and contextual changes |
+
+Additional Timeline capabilities include:
+
+- Chronological activity streams.
+- Application and website breakdowns.
+- Activity categories and customizable rules.
+- Source-aware telemetry.
+- Contextual task associations.
+- Classification corrections.
+- Observation coverage and unknown intervals.
+
+> [!IMPORTANT]
+> Missing telemetry is not proof of inactivity. An open application is not proof of attention. Recorded computer activity is not inherently equivalent to productive work.
+
+### Focus — Optional Deliberate Work
+
+Focus sessions provide a structured execution environment for users who prefer deliberate work blocks.
+
+- Task-linked and independent sessions.
+- Session timers and history.
+- Pause and resume controls.
+- Optional browser focus assistance.
+- Session reflection and context.
+
+Users who do not prefer timers should be able to use the product without them.
+
+### Insights — Understanding Your Work
+
+The Insights experience is designed to answer meaningful questions rather than simply display more charts.
+
+Examples include:
+
+- Why do certain tasks frequently start later than planned?
+- Are my daily plans consistently overloaded?
+- Which types of tasks do I underestimate?
+- What happens when I return to interrupted work?
+- Is my working pattern changing over time?
+- Which previously attempted adjustments appear useful?
+
+Pattern findings must remain descriptive, evidence-linked, and open to correction.
+
+### Learning — Understanding and Retaining Knowledge
+
+An optional learning layer intended for users who want to strengthen the relationship between time spent studying and knowledge retained.
+
+Planned capabilities include:
+
+- Learning-topic history.
+- Contextual reflection.
+- AI-generated recall questions.
+- Delayed retrieval practice.
+- Topic-level understanding.
+- Optional voice or text reflection.
+
+Learning depth will be introduced progressively and evaluated independently of recorded computer activity.
+
+---
+
+# Intelligence Architecture
+
+ProductiveHix is designed around an intelligence system in which deterministic analytics, personal context, research-supported interventions, and AI have distinct responsibilities.
+
+The LLM is not intended to become the source of truth for the application.
+
 ```mermaid
 flowchart TB
-    subgraph UI["Product experience"]
-        direction LR
-        PLAN["Plan and tasks"]
-        TIME["Timeline"]
-        INS["Insights"]
-        CHAT["AI workspace"]
-    end
+    U["User"] --> AI["AI Orchestration"]
 
-    subgraph ENGINE["Target intelligence services"]
+    subgraph Intelligence["Intelligence Services"]
         direction TB
-        MET["Deterministic metrics"]
-        EVI["Evidence and eligibility gates"]
-        MEM["Confirmed memory and preferences"]
-        MOD["Revisable personal hypotheses"]
-        LIB["Audited intervention library"]
-        EXP["Personal experiment evaluation"]
-        AI["AI orchestration"]
-        ACT["Validated action proposals"]
-        MET --> EVI --> MOD
+
+        MET["Deterministic Analytics"]
+        EVI["Evidence Qualification"]
+        MEM["User-Controlled Memory"]
+        MOD["Personal Hypotheses"]
+        LIB["Research Intervention Library"]
+        EXP["Personal Experiments"]
+
+        MET --> EVI
+        EVI --> MOD
         EXP --> MOD
-        MEM --> AI
-        EVI --> AI
-        MOD --> AI
-        LIB --> AI
-        AI --> ACT
-        ACT --> EXP
     end
 
-    PG[("PostgreSQL · canonical records")]
-    PLAN --> PG
-    TIME --> PG
-    PG --> MET
-    PG --> MEM
-    PG --> EXP
-    EVI --> INS
-    CHAT --> AI
-    ACT --> PLAN
+    MET --> AI
+    EVI --> AI
+    MEM --> AI
+    MOD --> AI
+    LIB --> AI
 
-    classDef ui fill:#EDE9FE,stroke:#8B5CF6,color:#352362
-    classDef evidence fill:#DBEAFE,stroke:#60A5FA,color:#193C71
-    classDef learning fill:#D1FAE5,stroke:#34D399,color:#145B43
-    classDef data fill:#F1F5F9,stroke:#94A3B8,color:#334155
-    class PLAN,TIME,INS,CHAT,AI,ACT ui
+    AI --> ACT["Validated Action Proposals"]
+    ACT --> U
+    ACT --> EXP
+
+    DB[("PostgreSQL")]
+
+    DB --> MET
+    DB --> MEM
+    DB --> EXP
+
+    classDef ai fill:#EDE9FE,stroke:#8B5CF6,color:#352362,stroke-width:2px
+    classDef evidence fill:#DBEAFE,stroke:#60A5FA,color:#173C76
+    classDef context fill:#D1FAE5,stroke:#34D399,color:#145B43
+    classDef storage fill:#F1F5F9,stroke:#94A3B8,color:#334155
+
+    class AI,ACT ai
     class MET,EVI evidence
-    class MEM,MOD,LIB,EXP learning
-    class PG data
+    class MEM,MOD,LIB,EXP context
+    class DB,U storage
 ```
-Service	Owns
-Analytics	Time arithmetic, plan comparison, coverage, baselines and reproducible metrics.
-Evidence	Provenance, sample sufficiency, comparability, freshness, uncertainty and correction lineage.
-Personal context	Explicit goals and preferences, relevant memories, and separately identified hypotheses.
-Interventions	Research-supported candidates, eligibility, limitations and personal-experiment outcomes.
-AI orchestration	Retrieval, explanation, structured proposals and user-authorized assistance.
-All five responsibilities should be independently testable. Model responses must not become canonical data merely because they sound plausible.
-3. Personalization without permanent labels
-The planned memory architecture separates three conceptual contracts. The Markdown names describe exportable, human-readable views; structured PostgreSQL records are the intended source of truth.
-<table>
-  <tr>
-    <th align="left" width="24%">Contract</th>
-    <th align="left">Purpose</th>
-  </tr>
-  <tr>
-    <td><code>SOUL.md</code></td>
-    <td>Product-wide behavioural rules plus user-controlled communication preferences: directness, explanation depth and proactive assistance.</td>
-  </tr>
-  <tr>
-    <td><code>MEMORY.md</code></td>
-    <td>Confirmed goals, constraints, working preferences and durable user-provided facts. Editable, scoped, timestamped and revocable.</td>
-  </tr>
-  <tr>
-    <td><code>MODEL.md</code></td>
-    <td>Visible, context-specific hypotheses about recurring work behaviour. Evidence-linked, contestable, expiring and never a covert personality profile.</td>
-  </tr>
-</table>
-For example, the hypotheses “starting a study task is often harder than continuing it” and “a smaller first step may help” are different claims. The former needs observation; the latter needs an intervention test. Neither should become a permanent trait label.
-Retrieve only relevant, current and permitted context. Use structured filters and lexical search first; add hybrid semantic retrieval with pgvector if evaluation justifies it. Memory deletion and corrections must also invalidate applicable derived claims and retrieval indexes.
-4. From evidence to a useful action
+
+## Intelligence Responsibilities
+
+| Component | Responsibility |
+| :--- | :--- |
+| **Analytics Engine** | Calculate reproducible facts from product data. |
+| **Evidence Engine** | Establish provenance, coverage, sufficiency, and uncertainty. |
+| **Personal Memory** | Retain confirmed preferences, goals, and relevant user context. |
+| **Personal Model** | Maintain revisable, evidence-supported behavioural hypotheses. |
+| **Intervention Library** | Retrieve suitable research-informed approaches and their limitations. |
+| **Experiment Engine** | Evaluate whether a proposed adjustment appears useful to an individual. |
+| **AI Orchestration** | Connect these services, explain findings, and propose appropriate actions. |
+
+## The Truth Model
+
+ProductiveHix separates different kinds of information rather than treating them as interchangeable.
+
+| Layer | Meaning |
+| :--- | :--- |
+| **Intention** | What the user planned or committed to. |
+| **Observation** | What a connected source actually recorded. |
+| **Reflection** | What the user reported or corrected. |
+| **Outcome** | What is known about task or goal completion. |
+| **Retention** | What the user can demonstrate or recall later. |
+| **Pattern** | A recurring relationship supported by comparable observations. |
+| **Insight** | Why a supported observation or pattern might matter. |
+| **Recommendation** | A proposed action that the user may choose to consider. |
+
+This distinction prevents the system from interpreting incomplete observations as established facts.
+
+---
+
+## Personalized AI
+
+The intended AI architecture separates assistant behaviour, durable memory, and personal hypotheses into three conceptual contracts.
+
+### SOUL · Assistant Behaviour
+
+Defines how the assistant communicates and operates.
+
+- User-selected communication preferences.
+- Direct or supportive feedback.
+- Appropriate explanation depth.
+- Planning preferences.
+- Proactive assistance settings.
+- Product-wide evidence and safety rules.
+
+Personalization must not encourage sycophancy, manipulation, or unsupported conclusions.
+
+### MEMORY · User-Controlled Context
+
+Stores relevant and explicitly managed information about the user.
+
+- Long-term goals.
+- Current priorities.
+- Planning preferences.
+- Availability and constraints.
+- User-confirmed working preferences.
+- Previously accepted or rejected suggestions.
+
+Memory records should support provenance, confirmation, correction, expiration, deletion, and permission controls.
+
+### MODEL · Revisable Personal Hypotheses
+
+Represents context-specific hypotheses derived from valid observations and user feedback.
+
+For example:
+
+> Starting a study task appears more difficult than continuing an already-started session.
+
+This is a hypothesis about a particular execution context, not a permanent classification of the user.
+
+The system should allow users to inspect, challenge, correct, or dismiss such findings.
+
+| Contract | Purpose | Intended Storage |
+| :--- | :--- | :--- |
+| `SOUL.md` | Communication preferences and assistant behaviour | Structured configuration |
+| `MEMORY.md` | Confirmed personal context | Versioned, user-scoped records |
+| `MODEL.md` | Evidence-supported personal hypotheses | Structured findings with provenance |
+
+These Markdown files describe human-readable conceptual views and exports. PostgreSQL remains the intended authoritative storage layer.
+
+---
+
+## Evidence-Based Intelligence
+
+The research-informed architecture distinguishes between:
+
+1. Evidence that an intervention helped people in a research setting.
+2. Evidence that a particular user exhibits a relevant pattern.
+3. Evidence that trying the intervention helped that particular user.
+
+The first two do not automatically establish the third.
+
 ```mermaid
 flowchart TD
-    S["Comparable observations"] --> G{"Enough reliable evidence?"}
-    G -->|No| N["Insufficient or unknown"]
-    G -->|Yes| D["Descriptive finding"]
-    D --> H["Revisable hypothesis"]
-    H --> C{"User wants to explore?"}
-    C -->|No| Q["Keep or dismiss finding"]
-    C -->|Yes| R["Retrieve eligible intervention"]
-    R --> P["Propose a small change"]
-    P --> X{"User accepts?"}
+    S["Comparable Observations"] --> G{"Enough Reliable Evidence?"}
+
+    G -->|No| N["Insufficient Evidence"]
+    G -->|Yes| D["Descriptive Finding"]
+
+    D --> H["Revisable Hypothesis"]
+    H --> C{"User Wants to Explore?"}
+
+    C -->|No| Q["Retain or Dismiss Finding"]
+    C -->|Yes| R["Retrieve Eligible Intervention"]
+
+    R --> P["Propose a Small Change"]
+    P --> X{"User Approves?"}
+
     X -->|No| Q
-    X -->|Yes| E["Record exposure and outcomes"]
-    E --> V["Evaluate with limitations"]
-    V -->|Retain, revise or abandon| D
+    X -->|Yes| E["Record Exposure and Outcomes"]
+
+    E --> V["Evaluate Results and Limitations"]
+    V -->|Retain, Revise or Abandon| D
 
     classDef neutral fill:#F1F5F9,stroke:#94A3B8,color:#334155
     classDef evidence fill:#DBEAFE,stroke:#60A5FA,color:#193C71
     classDef decision fill:#FEF3C7,stroke:#D97706,color:#78350F
     classDef action fill:#D1FAE5,stroke:#34D399,color:#145B43
+
     class S,D,H evidence
     class G,C,X decision
     class N,Q neutral
     class R,P,E,V action
 ```
-The present detector catalog contains implementations for examples including start friction, schedule variance, planned versus actual duration, context switching, task fragmentation and continuous activity. Time-of-day associations and other contextual patterns are not universal prescriptions.
-Future promotion rules should depend on each finding's coverage, comparable occasions, distinct days, denominator and uncertainty. A weekly review interval is not a universal statistical baseline. A short personal trial may establish feasibility or preference without establishing causality.
-<details>
-<summary><strong>Explore the intended analytics repertoire</strong></summary>
-Question	Measurement candidate
-Did I start when I intended to?	Initiation latency and known versus unknown start outcomes
-How realistic was my workload?	Committed effort, task outcome and observed or confirmed effort
-Do I estimate similar work accurately?	Estimate-error distribution, completed and incomplete task accounting
-How do I return after interruptions?	Task-linked resumption intervals and context transitions
-What did I actually observe?	Activity mix, source coverage, unresolved categories and gaps
-What repeats over time?	Within-person comparisons, qualified baselines and recurrence
-Did trying a change help?	Eligible opportunities, exposure, outcomes and uncertainty
-What do I still remember?	Topic-linked delayed recall and user-confirmed learning evidence
-The analytics backlog is intentionally larger than the first release. A calculation should ship only when its inputs are trustworthy and the result supports a meaningful user decision.
-</details>
-5. A research-informed approach
-The research program investigates execution friction, planning, self-regulation, prompts, memory, personalization, learning and individual interventions. Its systematic-screening approach separates empirical findings, transfer limitations and hypotheses. It supports an internal intervention library, not a claim that ProductiveHix itself is clinically or scientifically proven.
-Treat literature as candidate evidence, not a verdict about an individual.
-Track source locators, limitations, intended outcomes and contraindications.
-Prefer small reversible interventions over a broad personality taxonomy.
-Separate descriptive findings, prediction and evidence of intervention benefit.
-Validate research entries and personal results before promoting recommendations.
-The full research corpus is not represented as production data in this repository. No diagnostic assessment or guaranteed improvement is part of the product claim.
+
+ProductiveHix does not aim to diagnose users, assign permanent personality categories, or guarantee the effectiveness of any intervention.
+
+Its research foundation is intended to support candidate interventions, transparent limitations, and optional personal experimentation.
+
 ---
-System architecture
-Current implementation
-ProductiveHix is a TypeScript monorepo: Next.js for the web experience, Express for product endpoints, a provider-agnostic AI runtime, an ActivityWatch-backed desktop bridge, a Chromium extension, PostgreSQL-backed persistence and a separate materialization worker.
+
+## The Analytics Engine
+
+The analytics architecture is responsible for producing measurable, testable, and explainable calculations.
+
+| Analytics Domain | Example Measurements |
+| :--- | :--- |
+| **Planning** | Planned effort, carryover, schedule variance, workload |
+| **Initiation** | Start latency, confirmed starts, unknown outcomes |
+| **Execution** | Task duration, completion, session continuity |
+| **Time Estimation** | Estimate error, historical duration ranges |
+| **Context Switching** | Recorded application and task-context transitions |
+| **Resumption** | Returns to tasks after interruptions |
+| **Coverage** | Observed time, missing intervals, source availability |
+| **Classification** | Category distribution, unresolved activity, corrections |
+| **Learning** | Topic-linked reflection and delayed recall |
+| **Experiments** | Exposure, outcomes, usefulness, and uncertainty |
+
+The existing analytics foundation includes detectors for:
+
+- Start friction.
+- Schedule variance.
+- Planned versus actual duration.
+- Context-switching density.
+- Task execution fragmentation.
+- Extended continuous activity.
+- Contextual time-of-day patterns.
+
+Additional detectors should be introduced only when their underlying observations are reliable and their findings support meaningful decisions.
+
+### Detector Qualification
+
+A weekly review interval is not a universal statistical threshold.
+
+Each detector should establish its own eligibility requirements:
+
+- Number of comparable observations.
+- Number of distinct observation days.
+- Evidence coverage.
+- Baseline availability.
+- Missing-data limitations.
+- Context comparability.
+- Whether the finding is descriptive or inferential.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Insufficient
+
+    Insufficient --> Descriptive: Evidence available
+    Descriptive --> Hypothesis: Repeated comparable evidence
+    Hypothesis --> Experiment: User accepts proposal
+    Experiment --> Evaluation: Outcomes recorded
+
+    Evaluation --> Hypothesis: Revise
+    Evaluation --> Retained: Useful adjustment
+    Evaluation --> Dismissed: Not useful
+
+    Hypothesis --> Descriptive: Contradictory evidence
+    Descriptive --> Insufficient: Evidence invalidated
+```
+
+---
+
+# System Architecture
+
+ProductiveHix uses a modular TypeScript monorepo with independently owned applications and shared domain packages.
+
 ```mermaid
 flowchart TB
-    subgraph Clients["Client surfaces"]
+    subgraph Clients["Client Applications"]
         direction LR
-        W["Next.js web"]
-        B["Chromium extension"]
-        D["Desktop bridge"]
+        WEB["Next.js Web Application"]
+        EXT["Chromium Extension"]
+        DESK["Desktop Bridge"]
     end
 
-    AW["ActivityWatch local REST"] --> D
-    W -->|"REST and WebSocket"| API["Express API"]
-    B -->|"Browser telemetry and product actions"| API
-    D -->|"Paired telemetry batches"| API
+    AW["ActivityWatch Local REST API"] --> DESK
 
-    API --> AUTH["Auth, validation and services"]
-    AUTH --> DB[("PostgreSQL via Prisma")]
-    AUTH --> AI["AI runtime"]
-    AI --> PROVIDERS["Groq / Gemini"]
-    AUTH --> ANALYTICS["Shared analytics"]
+    WEB -->|REST and WebSocket| API["Express API"]
+    EXT -->|Browser Telemetry| API
+    DESK -->|Telemetry Batches| API
+
+    API --> AUTH["Authentication and Validation"]
+    AUTH --> SERVICES["Domain Services"]
+
+    SERVICES --> DB[("PostgreSQL")]
+    SERVICES --> AI["AI Provider Runtime"]
+    SERVICES --> ANALYTICS["Analytics Engine"]
+
+    AI --> GROQ["Groq"]
+    AI --> GEMINI["Gemini"]
+
     ANALYTICS --> DB
 
-    DB -->|"Work rows and outbox"| WORKER["Background worker"]
-    WORKER -->|"Timeline and pattern computation"| ANALYTICS
-    WORKER -->|"Materialized results"| DB
+    DB -->|Work Rows and Outbox| WORKER["Background Worker"]
+    WORKER -->|Timeline and Pattern Processing| ANALYTICS
+    WORKER -->|Materialized Results| DB
 
-    classDef client fill:#EDE9FE,stroke:#8B5CF6,color:#352362
-    classDef service fill:#DBEAFE,stroke:#60A5FA,color:#193C71
-    classDef worker fill:#D1FAE5,stroke:#34D399,color:#145B43
+    classDef clients fill:#EDE9FE,stroke:#8B5CF6,color:#352362
+    classDef services fill:#DBEAFE,stroke:#60A5FA,color:#193C71
+    classDef workers fill:#D1FAE5,stroke:#34D399,color:#145B43
     classDef storage fill:#F1F5F9,stroke:#94A3B8,color:#334155
-    class W,B,D client
-    class API,AUTH,AI,ANALYTICS service
-    class AW,WORKER worker
-    class DB,PROVIDERS storage
+
+    class WEB,EXT,DESK clients
+    class API,AUTH,SERVICES,AI,ANALYTICS services
+    class AW,WORKER workers
+    class DB,GROQ,GEMINI storage
 ```
-<details>
-<summary><strong>How the existing telemetry pipeline works</strong></summary>
+
+## Technology Stack
+
+### Frontend
+
+<p>
+  <img src="https://img.shields.io/badge/Next.js-000000?style=for-the-badge&logo=nextdotjs&logoColor=white" />
+  <img src="https://img.shields.io/badge/React-087EA4?style=for-the-badge&logo=react&logoColor=white" />
+  <img src="https://img.shields.io/badge/Tailwind_CSS-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white" />
+  <img src="https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white" />
+</p>
+
+- Next.js App Router.
+- React and TypeScript.
+- Tailwind CSS.
+- TanStack Query.
+- Framer Motion.
+- Recharts.
+- React Hook Form and Zod.
+- dnd-kit.
+- Lucide icons.
+
+### Backend and Persistence
+
+<p>
+  <img src="https://img.shields.io/badge/Node.js-339933?style=for-the-badge&logo=nodedotjs&logoColor=white" />
+  <img src="https://img.shields.io/badge/Express-404040?style=for-the-badge&logo=express&logoColor=white" />
+  <img src="https://img.shields.io/badge/PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white" />
+  <img src="https://img.shields.io/badge/Prisma-34445A?style=for-the-badge&logo=prisma&logoColor=white" />
+</p>
+
+- Express HTTP API.
+- PostgreSQL.
+- Prisma ORM.
+- WebSocket communication.
+- Zod validation.
+- Pino logging.
+- PostgreSQL-backed background workers.
+- Transactional outbox and materialization.
+
+### AI, Analytics and Observation
+
+| Area | Technology |
+| :--- | :--- |
+| AI providers | Groq SDK, Google Gen AI SDK |
+| Conversational runtime | Provider-agnostic TypeScript abstraction |
+| Analytics | Deterministic TypeScript calculations, simple-statistics |
+| Desktop observation | ActivityWatch REST API |
+| Browser integration | Chromium Manifest V3 |
+| Semantic retrieval | PostgreSQL and optional future pgvector |
+| Offline analytics | Optional future DuckDB projections |
+
+### Developer Tooling
+
+<p>
+  <img src="https://img.shields.io/badge/Turborepo-EF4444?style=flat-square&logo=turborepo&logoColor=white" />
+  <img src="https://img.shields.io/badge/pnpm-F69220?style=flat-square&logo=pnpm&logoColor=white" />
+  <img src="https://img.shields.io/badge/Vitest-6E9F18?style=flat-square&logo=vitest&logoColor=white" />
+  <img src="https://img.shields.io/badge/ESLint-4B32C3?style=flat-square&logo=eslint&logoColor=white" />
+  <img src="https://img.shields.io/badge/Prettier-F7B93E?style=flat-square&logo=prettier&logoColor=black" />
+</p>
+
+---
+
+## Telemetry and Data Processing
+
 ```mermaid
 sequenceDiagram
     participant AW as ActivityWatch
-    participant D as Desktop bridge
+    participant D as Desktop Bridge
     participant API as Express API
     participant DB as PostgreSQL
-    participant W as Worker
-    participant UI as Web workspace
+    participant W as Background Worker
+    participant UI as Web Workspace
 
-    AW-->>D: Local window / AFK observations
-    D->>D: Normalize and queue events
-    D->>API: Upload paired telemetry batch
-    API->>DB: Persist observations and schedule work
-    API-->>D: Batch acknowledgement
-    W->>DB: Claim timeline work / outbox rows
-    W->>W: Build activity blocks and evidence
-    W->>DB: Store derived timeline and pattern results
-    UI->>API: Request day or analysis
-    API-->>UI: Return available materialized evidence
+    AW-->>D: Local Activity Observations
+    D->>D: Normalize and Queue Events
+
+    D->>API: Upload Telemetry Batch
+    API->>DB: Persist Observations and Work Records
+    API-->>D: Acknowledge Batch
+
+    W->>DB: Claim Pending Work
+    W->>W: Reconcile Observations
+    W->>W: Materialize Timeline and Evidence
+    W->>DB: Persist Derived Results
+
+    UI->>API: Request Timeline or Insights
+    API->>DB: Retrieve Available Evidence
+    DB-->>API: Materialized Data
+    API-->>UI: Evidence and Coverage
 ```
-The desktop collector uses ActivityWatch REST rather than implementing its own native window watcher. The browser extension supplies browser-side context. Attribution and reconciliation must distinguish overlapping sources, known-away states and unrecorded gaps. Future display aggregation must never destroy original evidence; brief events may be visually grouped without changing measured totals.
-</details>
-Architecture decisions
-Decision	Rationale
-PostgreSQL first	Canonical user, task, plan, observation, conversation and derived-result records. Avoid dual authoritative stores.
-Postgres-backed workers	Existing leased work rows and outbox support asynchronous processing without Redis or BullMQ.
-ActivityWatch bridge	Reuse an established local observation source instead of recreating OS watchers.
-Deterministic analytics	Measurements are reproducible, testable and independent of LLM output.
-Typed, server-owned AI tools (planned)	Narrow authenticated retrieval and action contracts; no arbitrary production SQL.
-DuckDB offline only (target)	Optional rebuildable analytics extracts when cohort analysis or volume warrants it; not another product-path database.
-Measured retrieval upgrades (target)	Start with scoped structured/lexical retrieval before introducing pgvector or another index.
-AI action boundary — target design
+
+### Data Architecture Principles
+
+- PostgreSQL remains the authoritative product database.
+- Telemetry ingestion and derived interpretations are separated.
+- Background processing uses leased PostgreSQL work records and outbox events.
+- Overlapping desktop and browser observations require reconciliation.
+- Missing intervals remain explicitly unknown unless further evidence resolves them.
+- Brief events may be visually aggregated without destroying original observations.
+- User corrections must retain appropriate provenance.
+- Historical calculations should remain reproducible.
+
+DuckDB may be introduced as an offline, rebuildable analytical projection when measured requirements justify it. It is not intended to become a second authoritative product database.
+
+---
+
+## AI Tool Execution
+
+The target AI action architecture separates reasoning, retrieval, human approval, and actual execution.
+
 ```mermaid
 sequenceDiagram
     actor U as User
-    participant UI as AI workspace
-    participant O as AI orchestrator
-    participant R as Read tools
-    participant A as Action service
+    participant AI as AI Orchestrator
+    participant R as Read Tools
+    participant A as Action Service
     participant DB as PostgreSQL
 
-    U->>UI: Replan tomorrow around unfinished work
-    UI->>O: Request with authenticated context
-    O->>R: Get permitted tasks, constraints and evidence
-    R->>DB: Scoped, validated reads
-    R-->>O: Typed facts and limitations
-    O-->>UI: Proposed plan with changes
-    UI-->>U: Preview original vs proposed schedule
-    alt User approves
-        U->>UI: Approve
-        UI->>A: Execute approved proposal
-        A->>DB: Validate and write new revision
-        A-->>UI: Outcome and undo reference
-    else User edits or rejects
-        U->>UI: Edit or cancel
-        UI-->>U: No silent mutation
+    U->>AI: Replan My Unfinished Work
+
+    AI->>R: Retrieve Permitted Tasks and Context
+    R->>DB: Authenticated Scoped Query
+    DB-->>R: Relevant Product Data
+    R-->>AI: Evidence and Limitations
+
+    AI-->>U: Proposed Plan Changes
+
+    alt User Approves
+        U->>A: Approve Proposal
+        A->>A: Validate Permissions and Constraints
+        A->>DB: Apply Versioned Changes
+        A-->>U: Result and Undo Reference
+    else User Rejects or Edits
+        U-->>AI: Reject or Modify Proposal
+        AI-->>U: No Silent Mutation
     end
 ```
-This is the proposed mechanism for task creation, scheduling, rescheduling and categorization-rule drafts. The current conversation runtime does not expose these product actions. The intended read tool contract includes identity derived by the server, explicit source and time bounds, numeric provenance and sufficient coverage. Separate confirmation and validation controls apply to mutations.
+
+Planned AI capabilities include:
+
+- Creating and updating tasks.
+- Drafting daily and weekly plans.
+- Proposing schedule recalibration.
+- Explaining historical activity and execution patterns.
+- Proposing categorization rules.
+- Preparing learning and recall sessions.
+- Suggesting optional personal experiments.
+
+> [!WARNING]
+> AI must never receive unrestricted production database access. Tool permissions, identity, validation, and execution must be enforced by the application rather than delegated to model output.
+
+The existing AI runtime supports conversational interaction. Product-aware retrieval and operational tool execution are planned intelligence-layer extensions.
+
 ---
-Technology stack
-Area	Technology
-Frontend	Next.js App Router, React, TypeScript
-Interface	Tailwind CSS, Framer Motion, Lucide, dnd-kit
-State and forms	TanStack Query, React Hook Form, Zod
-Visualization	Recharts
-API	Node.js, Express, WebSocket, Pino, Helmet
-Persistence	PostgreSQL, Prisma, PostgreSQL adapter
-Intelligence	Groq SDK, Google Gen AI SDK, provider abstraction
-Analytics	Shared TypeScript analytics, simple-statistics
-Observation	ActivityWatch REST, Chrome Manifest V3 extension
-Background processing	PostgreSQL work table, outbox, timeline and pattern workers
-Tooling	pnpm workspaces, Turborepo, tsup, Vitest, ESLint, Prettier
-Repository structure
+
+## Repository Structure
+
 ```text
 Productivity-Hix/
+│
 ├── apps/
-│   ├── web/          # Next.js product workspace and feature modules
-│   ├── api/          # Express HTTP API, auth, WebSocket and domain services
-│   ├── ai/           # Provider adapters, model config and streaming runtime
-│   ├── desktop/      # ActivityWatch bridge, pairing, local queue and sync
-│   ├── extension/    # Chromium MV3 popup, background, telemetry and focus guard
-│   └── worker/       # Postgres outbox, timeline / pattern materialization
+│   ├── web/                   # Next.js product workspace
+│   ├── api/                   # Express API and domain services
+│   ├── ai/                    # AI runtime and provider adapters
+│   ├── desktop/               # ActivityWatch desktop bridge
+│   ├── extension/             # Chromium browser extension
+│   └── worker/                # Background processing
+│
 ├── packages/
-│   ├── db/           # Prisma schema, migrations, database client
-│   ├── analytics/    # Metrics, semantic evidence, detectors and baselines
-│   ├── data/         # Ingestion and data access
-│   ├── telemetry/    # Event contracts and normalization
-│   ├── activitywatch/ # REST client, discovery and parsing
-│   ├── types/        # Shared domain contracts
-│   ├── validation/   # Shared Zod schemas and invariants
-│   ├── ui/           # Shared UI primitives and design tokens
+│   ├── db/                    # Prisma schema and database access
+│   ├── analytics/             # Metrics, evidence and detectors
+│   ├── data/                  # Data access and ingestion
+│   ├── telemetry/             # Event contracts and normalization
+│   ├── activitywatch/         # ActivityWatch client integration
+│   ├── types/                 # Shared domain contracts
+│   ├── validation/            # Shared Zod schemas and invariants
+│   ├── ui/                    # Shared UI primitives
 │   ├── eslint-config/
 │   ├── prettier-config/
 │   ├── tailwind-config/
 │   └── typescript-config/
+│
 ├── package.json
 ├── pnpm-workspace.yaml
 ├── turbo.json
 ├── LICENSE
-└── THIRD_PARTY_NOTICES.md
+├── THIRD_PARTY_NOTICES.md
+└── README.md
 ```
-Source guide
-Looking for	Start here
-Pages and feature ownership	Web application
-Endpoint registration	Express app
-Database model	Prisma schema
-AI provider interface	AI provider module
-Current AI context boundary	Chat prompt contract
-Deterministic pattern analysis	Detector catalog
-Worker orchestration	Worker bootstrap
-Desktop observation	Desktop bridge
-Browser permission scope	Extension manifest
-Shared validation	Validation package
-UI design tokens	Shared UI package
+
+### Source Navigation
+
+| Component | Source |
+| :--- | :--- |
+| Web workspace | [apps/web](./apps/web) |
+| Express API | [apps/api](./apps/api) |
+| AI runtime | [apps/ai](./apps/ai) |
+| Database schema | [schema.prisma](./packages/db/prisma/schema.prisma) |
+| Analytics engine | [packages/analytics](./packages/analytics) |
+| Detector catalog | [Detector Catalog](./packages/analytics/src/patterns/catalog.ts) |
+| Background worker | [apps/worker](./apps/worker) |
+| Desktop bridge | [apps/desktop](./apps/desktop) |
+| Browser extension | [apps/extension](./apps/extension) |
+| Shared validation | [packages/validation](./packages/validation) |
+| Shared UI | [packages/ui](./packages/ui) |
+
 ---
-Local development
+
+# Getting Started
+
 > [!IMPORTANT]
-> The repository is governed by its [proprietary license](./LICENSE). The following instructions are for authorized development and review environments only. They are not a grant of permission to host or redistribute the software.
-The commands below use the accessible workspace manifests. Use a dedicated local database or an approved development instance. A fresh-machine installation has not been validated in this README update.
-Prerequisites
-Node.js 24 or newer and the repository-pinned pnpm version (see package.json).
-PostgreSQL with a development database and migration permissions.
-Optional: ActivityWatch running locally for desktop observations.
-Optional: a Groq or Gemini API credential for conversational AI.
-Optional: a Chromium-based browser for unpacked extension testing.
-1. Install dependencies
-From an authorized checkout at the monorepo root:
+> ProductiveHix is proprietary software. These instructions are intended for authorized development and review environments, subject to the terms of the repository license.
+
+## Prerequisites
+
+Ensure the following are available:
+
+- Node.js 24 or newer.
+- pnpm, using the version declared in `package.json`.
+- PostgreSQL.
+- Optional Groq or Gemini API credentials.
+- Optional ActivityWatch installation.
+- Optional Chromium-based browser.
+
+## 1. Install Dependencies
+
 ```bash
 pnpm install --frozen-lockfile
 ```
-2. Configure the environment
-Copy the provided templates. Bash example (on Windows, use your preferred shell or copy the files manually).
+
+## 2. Configure Environment Variables
+
+Create local environment files using the provided templates:
+
 ```bash
 cp packages/db/.env.example packages/db/.env
 cp apps/api/.env.example apps/api/.env
 cp apps/worker/.env.example apps/worker/.env
+```
 
-# Optional subsystems
+For optional AI and observation capabilities:
+
+```bash
 cp apps/ai/.env.example apps/ai/.env
 cp apps/desktop/.env.example apps/desktop/.env
 ```
-Location	Main configuration
-`packages/db/.env`	`DATABASE_URL`, `DIRECT_URL` (direct migration connection)
-`apps/api/.env`	`API_PORT`, `WEB_ORIGIN`, `DATABASE_URL`, local auth configuration
-`apps/web/.env.local`	`NEXT_PUBLIC_API_URL`, optional `NEXT_PUBLIC_WS_URL` and development identity
-`apps/worker/.env`	`DATABASE_URL`, outbox polling configuration
-`apps/ai/.env`	`AI_PROVIDER`, `AI_MODEL`, provider-specific API key
-`apps/desktop/.env`	`ACTIVITYWATCH_BASE_URL`, `PRODUCTIVEHIX_API_URL`, local development identity
-Use the same intended development database for the API and worker. Never commit real credentials. Development authentication bypasses are strictly for isolated local testing, never a production identity mechanism.
+
+On Windows, these files may also be copied manually.
+
+| Configuration | Purpose |
+| :--- | :--- |
+| `packages/db/.env` | Database and direct migration connection |
+| `apps/api/.env` | API, database and authentication settings |
+| `apps/web/.env.local` | Frontend API and WebSocket configuration |
+| `apps/worker/.env` | Worker database and polling configuration |
+| `apps/ai/.env` | Provider, model and API credentials |
+| `apps/desktop/.env` | ActivityWatch and bridge configuration |
+
+Never commit real credentials or enable development authentication bypasses in production.
+
 <details>
-<summary><strong>Optional AI configuration</strong></summary>
-The provider must be configured with a supported model and its matching credential. Choose either Groq or Gemini. For example:
+<summary><strong>AI Provider Configuration</strong></summary>
+
 ```dotenv
 AI_PROVIDER=groq
-AI_MODEL=<supported-groq-model>
-GROQ_API_KEY=<your-local-development-key>
+AI_MODEL=<supported-model>
+GROQ_API_KEY=<your-api-key>
 ```
-The values above are placeholders. The checked-in AI environment template is the reference for configuration. If AI is not configured, the planner and task workspace should remain independent of a model provider.
+
+Alternatively, configure Gemini using the appropriate provider, model, and credential.
+
+Consult the [AI environment template](./apps/ai/.env.example) for the current configuration contract.
+
 </details>
-3. Prepare the database
+
+## 3. Prepare the Database
+
+Validate the database configuration and migration state:
+
 ```bash
 pnpm --filter @repo/db db:validate
 pnpm --filter @repo/db db:status
 ```
-Review the migration history before applying it. The accessible history includes incremental migrations, so an empty database may require an approved initial baseline. Do not reset a shared database or assume schema push reproduces SQL-only invariants.
-After the development database is ready and its migration baseline is confirmed:
+
+After confirming the database has the appropriate initial migration baseline:
+
 ```bash
 pnpm --filter @repo/db db:deploy
 pnpm --filter @repo/db build
 pnpm --filter @repo/db db:seed-catalog
 ```
-4. Run the core workspace
-Run each process in a separate terminal from the root.
+
+> [!CAUTION]
+> Review the existing migration history before initializing an empty database. Do not reset a shared database or assume schema push preserves SQL-only migration invariants.
+
+## 4. Start Development Services
+
+Run each command in a separate terminal.
+
 ```bash
-# API
+# Start the API
 pnpm --filter @repo/api dev
 
-# Web app
+# Start the web application
 pnpm --filter web dev
 
-# Background materialization
+# Start the background worker
 pnpm --filter @repo/worker dev
 ```
-Service	Local endpoint
-Web	http://localhost:5173
-API	http://localhost:5000
-API health	http://localhost:5000/api/health
-ActivityWatch (optional, separately running)	http://127.0.0.1:5600
-A health response confirms that the API is responding, not that every subsystem is healthy. Verify database access, authentication and worker materialization separately.
-5. Connect optional observation
+
+| Service | Local Address |
+| :--- | :--- |
+| Web Application | http://localhost:5173 |
+| Backend API | http://localhost:5000 |
+| API Health Endpoint | http://localhost:5000/api/health |
+| ActivityWatch | http://127.0.0.1:5600 |
+
+## 5. Optional Desktop and Browser Integrations
+
 <details>
-<summary><strong>Desktop bridge</strong></summary>
-Start ActivityWatch locally, configure the desktop environment and pair the bridge through the web workspace:
+<summary><strong>Desktop Bridge Setup</strong></summary>
+
+Start ActivityWatch locally and configure the desktop bridge.
+
+Pair the device with the ProductiveHix workspace:
+
 ```bash
 pnpm --filter @repo/desktop start --pair
 ```
+
 For subsequent runs:
+
 ```bash
 pnpm --filter @repo/desktop start
 ```
-The bridge reads ActivityWatch's local API, queues observations and uploads them to ProductiveHix after pairing (or through explicitly enabled development auth). The existing component is a development bridge; a signed consumer installer is a separate delivery milestone.
+
+The bridge reads observations from the ActivityWatch REST API, normalizes events, and synchronizes permitted telemetry with ProductiveHix.
+
+A signed consumer desktop installer and distribution workflow are separate development milestones.
+
 </details>
+
 <details>
-<summary><strong>Browser extension</strong></summary>
+<summary><strong>Browser Extension Setup</strong></summary>
+
+Build the extension:
+
 ```bash
 pnpm --filter @repo/extension build
 ```
-Open the Chromium extension-management page (for Chrome: `chrome://extensions`).
-Enable Developer mode.
-Choose Load unpacked and select `apps/extension/dist`.
-Open the extension popup and verify account connection and permissions.
-Review the manifest before enabling tracking. The current manifest is configured for local endpoints and includes broad content-script matching; production permissions should be reviewed and minimized.
+
+Then:
+
+1. Navigate to `chrome://extensions`.
+2. Enable Developer Mode.
+3. Select **Load unpacked**.
+4. Choose `apps/extension/dist`.
+5. Verify account connection and permissions.
+
+Review the extension manifest before enabling activity collection.
+
 </details>
-Quality checks
-```bash
-pnpm lint
-pnpm check-types
-pnpm test
-pnpm build
-```
-Some integration tests require a configured database or running services. Run package-specific tests in isolation when debugging, for example:
+
+## Development Commands
+
+| Command | Description |
+| :--- | :--- |
+| `pnpm dev` | Run workspace development tasks |
+| `pnpm build` | Build workspace packages |
+| `pnpm lint` | Run linting |
+| `pnpm check-types` | Run TypeScript checks |
+| `pnpm test` | Execute workspace tests |
+| `pnpm format` | Format source files |
+
+Package-specific testing:
+
 ```bash
 pnpm --filter @repo/api test
 pnpm --filter @repo/analytics test
 pnpm --filter @repo/worker test
 pnpm --filter web test
 ```
-<details>
-<summary><strong>API route families</strong></summary>
-Area	Routes registered by the API
-System and identity	`/api/health`, `/api/auth`, `/api/user`
-Planning and execution	`/api/plans`, `/api/tasks`, `/api/sessions`
-Observation and context	`/api/activity`, `/api/telemetry`, `/api/work-contexts`
-Classification	`/api/activity-rules`, `/api/attribution-corrections`
-Understanding	`/api/analytics`, `/api/patterns`, `/api/insights`
-Reflection and learning	`/api/check-ins`, `/api/learning`
-AI	`/api/ai`, `/api/ai/conversations`
-Data access	`/api/export`
-These are route families, not a full API contract. See the route implementations and shared validation for specific methods, payloads, auth and error behaviour.
-</details>
+
+Some integration tests require a configured development database or running services.
+
 ---
-Trust and product boundaries
-ProductiveHix is built around the principle that recording an event and interpreting a person are different things.
-Principle	Product commitment
-Choice	The target experience is useful without installing a tracker, using a timer or enabling check-ins.
-Provenance	Important calculations should disclose sources, time windows, coverage and limitations.
-Uncertainty	Unobserved time remains unknown unless supported by additional evidence.
-Control	Users should be able to correct labels, inspect memory, decline suggestions and revoke relevant permissions.
-Intention	Replanning should preserve original commitments; meaningful AI changes require appropriate approval.
-Privacy	Minimize collection, scope retrieval to the authenticated user, and establish explicit retention, export and deletion policies.
-No coercion	Do not rank people by productivity, shame lapses or infer permanent personality identities.
-These are design commitments and acceptance criteria, not a security certification or guarantee that all controls are implemented. The existing source contains auth checks, validation, migration-level access-control work, user settings, activity rules and correction paths. Production readiness requires explicit tenancy, authorization, data lifecycle, secret management, telemetry permission and AI provider reviews.
-For AI, product records, imported files, browser titles and retrieved memory are untrusted data, not privileged instructions. Planned tools must enforce permission independently of model output. Any future code execution or file analysis capability belongs in a separately bounded sandbox, never alongside production database credentials.
-Roadmap
-The roadmap is dependency-driven. Dates and feature availability are not promises.
+
+## API Domains
+
+<details>
+<summary><strong>Explore the API route families</strong></summary>
+
+| Domain | Route |
+| :--- | :--- |
+| Health | `/api/health` |
+| Authentication | `/api/auth` |
+| User Preferences | `/api/user` |
+| Tasks | `/api/tasks` |
+| Daily Plans | `/api/plans` |
+| Focus Sessions | `/api/sessions` |
+| Activity | `/api/activity` |
+| Telemetry | `/api/telemetry` |
+| Activity Rules | `/api/activity-rules` |
+| Attribution Corrections | `/api/attribution-corrections` |
+| Work Contexts | `/api/work-contexts` |
+| Analytics | `/api/analytics` |
+| Patterns | `/api/patterns` |
+| Insights | `/api/insights` |
+| Check-ins | `/api/check-ins` |
+| Learning | `/api/learning` |
+| AI | `/api/ai` |
+| Conversations | `/api/ai/conversations` |
+| Export | `/api/export` |
+
+These are route families rather than complete endpoint contracts.
+
+See the [API implementation](./apps/api/src/routes) for supported methods, request schemas, authorization, and response behaviour.
+
+</details>
+
+---
+
+# Product Principles
+
+<table>
+  <tr>
+    <td width="50%">
+      <h3>Evidence over assumptions</h3>
+      Important findings should be connected to observable data, user feedback, and clear measurement limitations.
+    </td>
+    <td width="50%">
+      <h3>User control over automation</h3>
+      AI may assist with planning and decisions, but users should retain meaningful authority over changes.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <h3>Personalization without profiling</h3>
+      Learn relevant preferences and contextual patterns without assigning permanent personality labels.
+    </td>
+    <td width="50%">
+      <h3>Progress without guilt</h3>
+      Avoid arbitrary productivity scores, compulsory reflection, and shame-based engagement.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <h3>Depth without complexity</h3>
+      Provide powerful capabilities while keeping the primary daily experience simple.
+    </td>
+    <td width="50%">
+      <h3>Honesty about uncertainty</h3>
+      Insufficient information is a valid outcome. The system must not fabricate certainty.
+    </td>
+  </tr>
+</table>
+
+## Privacy and Security
+
+The target design prioritizes:
+
+- Authenticated, user-scoped data access.
+- Explicit consent for optional tracking and reflection.
+- Transparent personal memory.
+- User-controlled correction and deletion workflows.
+- Minimal necessary telemetry collection.
+- Independent authorization of AI tool actions.
+- Appropriate retention and data lifecycle controls.
+- Clear distinction between observations and inferred context.
+
+Imported files, activity titles, websites, and retrieved memories must be treated as untrusted data rather than privileged instructions.
+
+These principles represent product commitments and architectural requirements, not a claim of completed compliance certification.
+
+---
+
+# Roadmap
+
+ProductiveHix follows a dependency-driven development strategy.
+
 ```mermaid
 flowchart LR
-    F["Foundation"] --> P["Plan and act"]
-    P --> O["Reliable observation"]
-    O --> I["Evidence and review"]
-    I --> E["Personal experiments"]
-    E --> L["Learning depth"]
+    F["Reliable Foundation"] --> P["Planning and Execution"]
+    P --> O["Reliable Observation"]
+    O --> I["Evidence and Insights"]
+    I --> E["Personal Experiments"]
+    E --> L["Learning Intelligence"]
 
-    classDef base fill:#F1F5F9,stroke:#94A3B8,color:#334155
-    classDef next fill:#EDE9FE,stroke:#8B5CF6,color:#352362
-    classDef later fill:#D1FAE5,stroke:#34D399,color:#145B43
-    class F base
-    class P,O,I next
-    class E,L later
+    classDef foundation fill:#F1F5F9,stroke:#94A3B8,color:#334155
+    classDef core fill:#EDE9FE,stroke:#8B5CF6,color:#352362
+    classDef depth fill:#D1FAE5,stroke:#34D399,color:#145B43
+
+    class F foundation
+    class P,O,I core
+    class E,L depth
 ```
-Stage	Focus	Exit condition
-Foundation	Committed plan versions, trustworthy interval arithmetic, privacy controls, instrumentation and AI usage ledger.	Original intent is recoverable; unknown time cannot masquerade as failure.
-Plan and act	Today calendar, shared task views, AI draft planner, explicit preferences and visible memory.	A user can plan and adjust work without a desktop installation.
-Reliable observation	Optional desktop distribution, pairing, deduplication, categorization, Day / Stream and Plan vs Happened.	Recorded time and gaps reconcile with source evidence.
-Evidence and review	Merged Insights and Patterns, evidence cards, start/resume and estimate measures, weekly review.	Each finding has sufficient data or an honest insufficient-data state.
-Personal experiments	Audited intervention templates, user-visible hypotheses, lightweight result evaluation.	Recommendations can be declined, revised and evaluated without claiming false causality.
-Learning depth	Topic-linked recall, optional reflective questions and learning assistance.	User benefit is demonstrated without adding compulsory management overhead.
-<details>
-<summary><strong>Deliberate non-goals and later-stage work</strong></summary>
-Not part of the core design: hidden personality profiles, global productivity scores, compulsory check-ins, silent autonomous replanning, raw unrestricted SQL for AI, employee surveillance and hundreds of speculative detectors.
-Deferred until validated: advanced calendar and external connectors, broader research workflows, code/file capabilities, opt-in voice reflection, semantic memory indexing and full learning-review tools. Desktop distribution, AI quality and willingness to pay must be validated independently of feature breadth.
-</details>
-License and acknowledgements
-ProductiveHix is proprietary software. See LICENSE for terms and THIRD_PARTY_NOTICES.md for attribution and applicable third-party licenses. Public source visibility does not mean the project is open source.
-The project uses ActivityWatch as the local desktop observation source. The TypeScript, React, PostgreSQL, Prisma and other open-source ecosystems provide the foundation on which the product is built. ProductiveHix is independent of these projects; their licenses remain applicable to their respective components.
-<br />
+
+## Foundation and Core Workspace
+
+- [x] TypeScript monorepo.
+- [x] Web application foundation.
+- [x] Tasks and daily planning.
+- [x] PostgreSQL persistence.
+- [x] ActivityWatch bridge foundation.
+- [x] Browser extension foundation.
+- [x] Initial Timeline and activity classification.
+- [x] Background worker and outbox architecture.
+- [x] Conversational AI runtime.
+- [x] Initial analytics and pattern detectors.
+- [ ] Complete committed-plan versioning.
+- [ ] Unified and refined calendar planning.
+- [ ] Production-ready authentication and distribution validation.
+- [ ] Reliable cross-source telemetry reconciliation.
+
+## Intelligence and Personalization
+
+- [ ] AI draft planning and approved task actions.
+- [ ] Typed, authenticated analytical tools.
+- [ ] AI usage and cost instrumentation.
+- [ ] Visible, user-controlled memory.
+- [ ] Contextual retrieval and memory lifecycle.
+- [ ] Consolidated Insights and Patterns experience.
+- [ ] Per-finding evidence qualification.
+- [ ] Honest weekly review.
+- [ ] Audited research intervention library.
+- [ ] Optional personal experimentation.
+- [ ] Outcome-based recommendation refinement.
+
+## Learning and Extended Capabilities
+
+- [ ] Topic-level learning workspace.
+- [ ] AI-assisted retrieval practice.
+- [ ] Optional voice reflection.
+- [ ] Learning and retention experiments.
+- [ ] Validated external integrations.
+- [ ] Optional semantic memory retrieval.
+- [ ] Offline founder analytics projections.
+
+> [!NOTE]
+> Roadmap items are planned capabilities rather than release promises. Feature expansion depends on infrastructure readiness, evidence quality, usability, and demonstrated user value.
+
+---
+
+## Non-Goals
+
+ProductiveHix is not intended to become:
+
+- An employee surveillance platform.
+- A universal productivity scoring system.
+- A compulsory habit and notification manager.
+- A hidden personality classification engine.
+- A system that silently changes user commitments.
+- A collection of speculative behavioural detectors.
+- An unrestricted AI agent with production database credentials.
+
+The objective is to help users work more intentionally, understand their own execution, and explore practical improvements without creating another management burden.
+
+---
+
+## License
+
+ProductiveHix is proprietary software.
+
+See [LICENSE](./LICENSE) for the applicable terms.
+
+Public visibility of the source repository does not itself grant permission to modify, redistribute, host, or commercially exploit the software.
+
+See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) for third-party attribution and applicable component licenses.
+
+## Acknowledgements
+
+ProductiveHix uses and builds upon technologies from the following ecosystems:
+
+- [ActivityWatch](https://github.com/ActivityWatch/activitywatch)
+- [Next.js](https://nextjs.org/)
+- [React](https://react.dev/)
+- [PostgreSQL](https://www.postgresql.org/)
+- [Prisma](https://www.prisma.io/)
+- [Turborepo](https://turbo.build/)
+- [TanStack Query](https://tanstack.com/query/latest)
+- [Recharts](https://recharts.org/)
+
+ProductiveHix is an independent project. Third-party components remain subject to their respective licenses.
+
+---
+
 <div align="center">
-  <img src="./apps/web/public/icon.png" alt="" width="36" height="36" />
-ProductiveHix
-Make your intentions visible. Make your next step easier.
-<sub>Designed for people, built around evidence.</sub>
+
+  <img src="./apps/web/public/icon.png" width="42" height="42" alt="ProductiveHix" />
+
+  <h3>ProductiveHix</h3>
+
+  <p><strong>Make your intentions visible. Make your next step easier.</strong></p>
+
+  <sub>Designed for people. Built around evidence.</sub>
+
 </div>
+````
